@@ -4,12 +4,14 @@ import { Link, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import { getErrorMessage, runsApi } from '@/api'
+import { ApprovalCard } from '@/features/approvals/ApprovalCard'
 import { PageHeader } from '@/components/common/PageHeader'
 import { Button } from '@/components/ui/button'
 import { formatDateTime, formatDuration } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import { AgentOutputSummary } from './AgentOutputSummary'
+import { useRunApprovals } from './useRunApprovals'
 import { JsonView } from './JsonView'
 import { RunLogList } from './RunLogList'
 import {
@@ -44,6 +46,7 @@ export function RunDetailPage() {
 
   const [reloadToken, setReloadToken] = useState(0)
   const { run, logs, connection, error } = useRunStream(validId ? runId : null, reloadToken)
+  const runApprovals = useRunApprovals(run, validId ? runId : null)
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   const [cancelling, setCancelling] = useState(false)
 
@@ -158,6 +161,31 @@ export function RunDetailPage() {
         >
           <span className="font-mono font-medium">{run.errorCode}</span>：{run.errorMessage ?? ''}
         </div>
+      ) : null}
+
+      {runApprovals.approvals.length > 0 ? (
+        <section
+          className="mb-4 space-y-2 rounded-lg border border-amber-500/40 bg-card p-4"
+          data-testid="run-approval-section"
+          aria-label="待审批"
+        >
+          <h2 className="text-sm font-medium">待审批（{runApprovals.approvals.length}）</h2>
+          {runApprovals.error ? (
+            <p className="text-xs text-amber-700 dark:text-amber-300">{runApprovals.error}</p>
+          ) : null}
+          {runApprovals.approvals.map((approval) => (
+            <ApprovalCard
+              key={approval.id}
+              approval={approval}
+              testIdPrefix="run-approval"
+              onDecided={() => {
+                runApprovals.refresh()
+                setReloadToken((token) => token + 1)
+              }}
+              onStale={runApprovals.refresh}
+            />
+          ))}
+        </section>
       ) : null}
 
       {/* 基本信息 */}

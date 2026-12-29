@@ -36,6 +36,9 @@ const RunsPage = lazy(() =>
 const RunDetailPage = lazy(() =>
   import('@/features/execution/RunDetailPage').then((module) => ({ default: module.RunDetailPage })),
 )
+const ApprovalsPage = lazy(() =>
+  import('@/features/approvals/ApprovalsPage').then((module) => ({ default: module.ApprovalsPage })),
+)
 const KnowledgeListPage = lazy(() =>
   import('@/features/knowledge/KnowledgeListPage').then((module) => ({
     default: module.KnowledgeListPage,
@@ -98,6 +101,7 @@ export const router = createBrowserRouter([
           { path: 'published/:id', element: withSuspense(<PublishedWorkflowDetailPage />) },
           { path: 'runs', element: withSuspense(<RunsPage />) },
           { path: 'runs/:id', element: withSuspense(<RunDetailPage />) },
+          { path: 'approvals', element: withSuspense(<ApprovalsPage />) },
           { path: 'knowledge', element: withSuspense(<KnowledgeListPage />) },
           { path: 'knowledge/:id', element: withSuspense(<KnowledgeDetailPage />) },
           { path: 'models', element: withSuspense(<ModelConfigsPage />) },

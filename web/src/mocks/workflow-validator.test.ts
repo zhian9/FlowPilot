@@ -501,6 +501,110 @@ describe('mock workflow validator', () => {
     ).toBe(true)
   })
 
+  it('human_approval 节点：合法模板标题/说明通过校验', () => {
+    const def = {
+      schemaVersion: 1,
+      nodes: [
+        {
+          id: 'start_1',
+          type: 'start',
+          config: { inputs: [{ name: 'query', type: 'string', required: true, description: '' }] },
+        },
+        {
+          id: 'approval_1',
+          type: 'human_approval',
+          name: '人工确认',
+          config: {
+            title: '确认处理：{{ start_1.query }}',
+            description: '问题：{{ start_1.query }}',
+          },
+        },
+        {
+          id: 'end_1',
+          type: 'end',
+          config: { outputs: [{ name: 'result', value: '{{ approval_1.comment }}' }] },
+        },
+      ],
+      edges: [
+        { id: 'e1', source: 'start_1', sourceHandle: 'out', target: 'approval_1', targetHandle: 'in' },
+        { id: 'e2', source: 'approval_1', sourceHandle: 'out', target: 'end_1', targetHandle: 'in' },
+      ],
+    }
+    expect(validateWorkflowDefinition(def, ctx)).toEqual([])
+  })
+
+  it('human_approval 节点：缺 title/超长、retry 与非祖先模板引用报错', () => {
+    const baseStart = {
+      id: 'start_1',
+      type: 'start',
+      config: { inputs: [{ name: 'query', type: 'string', required: true, description: '' }] },
+    }
+    const baseEnd = {
+      id: 'end_1',
+      type: 'end',
+      config: { outputs: [{ name: 'result', value: '' }] },
+    }
+    const defWith = (approvalNode: Record<string, unknown>) => ({
+      schemaVersion: 1,
+      nodes: [baseStart, approvalNode, baseEnd],
+      edges: [
+        { id: 'e1', source: 'start_1', sourceHandle: 'out', target: 'approval_1', targetHandle: 'in' },
+        { id: 'e2', source: 'approval_1', sourceHandle: 'out', target: 'end_1', targetHandle: 'in' },
+      ],
+    })
+
+    const missing = validateWorkflowDefinition(
+      defWith({ id: 'approval_1', type: 'human_approval', config: { description: 'x' } }),
+      ctx,
+    )
+    expect(missing.some((e) => e.code === 'INVALID_CONFIG' && e.path === 'nodes[1].config.title')).toBe(
+      true,
+    )
+
+    const tooLong = validateWorkflowDefinition(
+      defWith({
+        id: 'approval_1',
+        type: 'human_approval',
+        config: { title: 'x'.repeat(201), description: 'y'.repeat(2001) },
+      }),
+      ctx,
+    )
+    const paths = tooLong.map((e) => e.path)
+    expect(paths).toContain('nodes[1].config.title')
+    expect(paths).toContain('nodes[1].config.description')
+
+    const retry = validateWorkflowDefinition(
+      defWith({
+        id: 'approval_1',
+        type: 'human_approval',
+        retry: { maxAttempts: 2, backoffMs: 500 },
+        config: { title: '确认' },
+      }),
+      ctx,
+    )
+    expect(retry.some((e) => e.code === 'INVALID_CONFIG' && e.path === 'nodes[1].retry')).toBe(true)
+
+    const nonAncestor = validateWorkflowDefinition(
+      defWith({
+        id: 'approval_1',
+        type: 'human_approval',
+        config: { title: '{{ end_1.result }}' },
+      }),
+      ctx,
+    )
+    expect(nonAncestor.some((e) => e.code === 'NON_ANCESTOR_REF' && e.nodeId === 'approval_1')).toBe(
+      true,
+    )
+
+    const codeNode = validateWorkflowDefinition(
+      defWith({ id: 'approval_1', type: 'code', config: {} }),
+      ctx,
+    )
+    expect(codeNode.some((e) => e.code === 'UNKNOWN_NODE_TYPE' && e.nodeId === 'approval_1')).toBe(
+      true,
+    )
+  })
+
   it('结构校验拒绝非法结构', () => {
     expect(validateDefinitionStructure(null)[0]?.code).toBe('SCHEMA_INVALID')
     expect(validateDefinitionStructure({ schemaVersion: 2, nodes: [], edges: [] })[0]?.code).toBe(

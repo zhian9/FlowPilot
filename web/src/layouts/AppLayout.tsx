@@ -1,5 +1,6 @@
 import {
   BookOpen,
+  ClipboardCheck,
   Cpu,
   History,
   LogOut,
@@ -25,6 +26,7 @@ const NAV_ITEMS: NavItem[] = [
   { to: '/workflows', label: '工作流', icon: Workflow },
   { to: '/published', label: '已发布', icon: Send },
   { to: '/runs', label: '运行记录', icon: History },
+  { to: '/approvals', label: '审批', icon: ClipboardCheck },
   { to: '/knowledge', label: '知识库', icon: BookOpen },
   { to: '/models', label: '模型配置', icon: Cpu },
 ]

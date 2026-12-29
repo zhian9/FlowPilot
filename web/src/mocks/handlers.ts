@@ -23,6 +23,7 @@ import {
 } from '@/api/types'
 
 import { readMockDb, writeMockDb, type MockDb, type MockModelConfigRecord, type MockUserRecord } from './db'
+import { approvalHandlers } from './approvalHandlers'
 import { knowledgeHandlers } from './knowledgeHandlers'
 import { runHandlers } from './runHandlers'
 import { workflowHandlers } from './workflowHandlers'
@@ -618,6 +619,9 @@ export const handlers = [
 
   // 运行、已发布工作流
   ...runHandlers,
+
+  // 人工审批
+  ...approvalHandlers,
 
   // 知识库、文档、检索
   ...knowledgeHandlers,

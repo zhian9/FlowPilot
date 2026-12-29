@@ -69,7 +69,8 @@ describe('getNodeOutputFields', () => {
     expect(getNodeOutputFields('end', {})).toEqual([])
     expect(getNodeOutputFields('agent', {})).toEqual(['text', 'iterations', 'toolCallCount'])
     expect(getNodeOutputFields('json_parse', {})).toEqual(['value'])
-    expect(getNodeOutputFields('human_approval', {})).toEqual([])
+    expect(getNodeOutputFields('human_approval', {})).toEqual(['approved', 'comment'])
+    expect(getNodeOutputFields('code', {})).toEqual([])
   })
 })
 
@@ -132,13 +133,13 @@ describe('getVariableGroups', () => {
     const customNodes: VariableGraphNode[] = [
       { id: 'start_1', type: 'start', config: { inputs: [{ name: 'q' }] } },
       { id: 'end_1', type: 'end', config: {} },
-      { id: 'approval_1', type: 'human_approval', config: {} },
+      { id: 'code_1', type: 'code', config: {} },
       { id: 'llm_1', type: 'llm', config: {} },
     ]
     const customEdges: VariableGraphEdge[] = [
       { source: 'start_1', target: 'end_1' },
       { source: 'end_1', target: 'llm_1' },
-      { source: 'approval_1', target: 'llm_1' },
+      { source: 'code_1', target: 'llm_1' },
     ]
     const groups = getVariableGroups('llm_1', customNodes, customEdges)
     expect(groups.map((group) => group.key)).toEqual(['run', 'start_1'])
@@ -179,6 +180,23 @@ describe('getVariableGroups', () => {
     const downstream = getVariableGroups('llm_1', parseNodes, parseEdges)
     expect(downstream.find((group) => group.key === 'json_1')?.options.map((o) => o.ref)).toEqual([
       'json_1.value',
+    ])
+  })
+
+  it('human_approval 节点输出 approved / comment 可作为下游变量引用', () => {
+    const approvalNodes: VariableGraphNode[] = [
+      { id: 'start_1', type: 'start', config: { inputs: [{ name: 'query' }] } },
+      { id: 'approval_1', type: 'human_approval', config: {} },
+      { id: 'end_1', type: 'end', config: {} },
+    ]
+    const approvalEdges: VariableGraphEdge[] = [
+      { source: 'start_1', target: 'approval_1' },
+      { source: 'approval_1', target: 'end_1' },
+    ]
+    const downs = getVariableGroups('end_1', approvalNodes, approvalEdges)
+    expect(downs.find((group) => group.key === 'approval_1')?.options.map((o) => o.ref)).toEqual([
+      'approval_1.approved',
+      'approval_1.comment',
     ])
   })
 })

@@ -181,6 +181,9 @@ function handleCreateRun() {
       planStartedAt: now.getTime(),
       nextStepIndex: 0,
       eventSeq: 0,
+      definition,
+      executionState: planResult.executionState,
+      waitingApproval: null,
     }
     db.runs.push(record)
     writeMockDb(db)
@@ -332,6 +335,13 @@ function handleCancelRun() {
     run.errorMessage = '运行已被用户取消'
     run.finishedAt = nowIso
     run.durationMs = Math.max(0, now.getTime() - run.planStartedAt)
+    run.waitingApproval = null
+    for (const approval of db.approvals) {
+      if (approval.runId === run.id && approval.status === 'pending') {
+        approval.status = 'canceled'
+        approval.decidedAt = nowIso
+      }
+    }
     for (const nodeRun of run.nodeRuns) {
       if (nodeRun.status === 'running') {
         nodeRun.status = 'canceled'

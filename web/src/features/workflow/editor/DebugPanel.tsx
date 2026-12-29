@@ -10,6 +10,7 @@ import {
   type NodeRun,
 } from '@/api'
 import { Button } from '@/components/ui/button'
+import { ApprovalCard } from '@/features/approvals/ApprovalCard'
 import { AgentOutputSummary } from '@/features/execution/AgentOutputSummary'
 import { JsonView } from '@/features/execution/JsonView'
 import { RunLogList } from '@/features/execution/RunLogList'
@@ -19,6 +20,7 @@ import {
   RunStatusBadge,
   isTerminalRunStatus,
 } from '@/features/execution/status'
+import { useRunApprovals } from '@/features/execution/useRunApprovals'
 import { useRunInputForm } from '@/features/execution/useRunInputForm'
 import { cn } from '@/lib/utils'
 
@@ -35,6 +37,8 @@ interface DebugPanelProps {
   ensureSaved: () => Promise<boolean>
   onShowValidation: () => void
   onClose: () => void
+  /** 审批处理后立即刷新运行状态 */
+  onRefreshRun: () => void
 }
 
 const CONNECTION_LABEL: Record<string, string> = {
@@ -54,7 +58,13 @@ interface DebugNodeItem {
 }
 
 /** 编辑器调试面板：运行输入表单 → 创建 debug 运行 → SSE 实时状态 → 节点输入/输出/错误/日志。 */
-export function DebugPanel({ workflowId, ensureSaved, onShowValidation, onClose }: DebugPanelProps) {
+export function DebugPanel({
+  workflowId,
+  ensureSaved,
+  onShowValidation,
+  onClose,
+  onRefreshRun,
+}: DebugPanelProps) {
   const nodes = useEditorStore((state) => state.nodes)
   const selectedNodeId = useEditorStore((state) => state.selectedNodeId)
   const debugRunId = useEditorStore((state) => state.debugRunId)
@@ -76,6 +86,7 @@ export function DebugPanel({ workflowId, ensureSaved, onShowValidation, onClose 
   const form = useRunInputForm(startInputs)
 
   const run = debugRun
+  const runApprovals = useRunApprovals(run, debugRunId)
   const terminal = run ? isTerminalRunStatus(run.status) : false
   const running = debugRunId !== null && !terminal
 
@@ -279,6 +290,26 @@ export function DebugPanel({ workflowId, ensureSaved, onShowValidation, onClose 
           {debugError ? (
             <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
               {debugError}
+            </div>
+          ) : null}
+
+          {runApprovals.approvals.length > 0 ? (
+            <div className="space-y-2" data-testid="debug-approval-section">
+              <p className="text-xs font-medium text-muted-foreground">
+                待审批（{runApprovals.approvals.length}）
+              </p>
+              {runApprovals.approvals.map((approval) => (
+                <ApprovalCard
+                  key={approval.id}
+                  approval={approval}
+                  testIdPrefix="debug-approval"
+                  onDecided={() => {
+                    runApprovals.refresh()
+                    onRefreshRun()
+                  }}
+                  onStale={runApprovals.refresh}
+                />
+              ))}
             </div>
           ) : null}
 

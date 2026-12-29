@@ -445,6 +445,45 @@ export interface RunLogsQuery {
 }
 
 // ---------------------------------------------------------------------------
+// 人工审批（human_approval 节点）
+// ---------------------------------------------------------------------------
+
+export const APPROVAL_STATUSES = ['pending', 'approved', 'rejected', 'canceled'] as const
+export type ApprovalStatus = (typeof APPROVAL_STATUSES)[number]
+
+export const APPROVAL_DECISIONS = ['approved', 'rejected'] as const
+export type ApprovalDecision = (typeof APPROVAL_DECISIONS)[number]
+
+export interface Approval {
+  id: number
+  runId: number
+  workflowId: number
+  workflowName: string
+  nodeId: string
+  title: string
+  description: string
+  status: ApprovalStatus
+  decisionComment: string
+  decidedAt: string | null
+  createdAt: string
+}
+
+export type ApprovalPage = Page<Approval>
+
+export interface ApprovalListQuery extends PageQuery {
+  /** pending（默认）仅待审批；all 返回全部状态 */
+  status?: 'pending' | 'all'
+  /** 按运行 ID 过滤 */
+  runId?: number
+}
+
+export interface ApprovalDecisionRequest {
+  decision: ApprovalDecision
+  /** 审批意见（可选，≤ 500 字符） */
+  comment?: string
+}
+
+// ---------------------------------------------------------------------------
 // 已发布工作流
 // ---------------------------------------------------------------------------
 

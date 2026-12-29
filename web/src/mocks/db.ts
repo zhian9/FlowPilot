@@ -95,7 +95,13 @@ export interface MockNodeRunRecord {
   durationMs: number | null
 }
 
-export type MockRunStepKind = 'run.started' | 'node.started' | 'node.finished' | 'node.skipped' | 'run.finished'
+export type MockRunStepKind =
+  | 'run.started'
+  | 'node.started'
+  | 'node.finished'
+  | 'node.skipped'
+  | 'approval.wait'
+  | 'run.finished'
 
 export interface MockRunStepLog {
   level: 'debug' | 'info' | 'warn' | 'error'
@@ -116,6 +122,13 @@ export interface MockRunStep {
   durationMs?: number
   /** 节点完成前需要写入运行日志的条目（如 agent 每轮模型调用与工具调用） */
   logs?: MockRunStepLog[]
+  /** approval.wait 步骤：审批节点超时（毫秒） */
+  timeoutMs?: number
+}
+
+export interface MockExecutionState {
+  statuses: Record<string, 'pending' | 'running' | 'succeeded' | 'failed' | 'skipped' | 'canceled'>
+  outputs: Record<string, unknown>
 }
 
 export interface MockRunRecord {
@@ -142,6 +155,12 @@ export interface MockRunRecord {
   planStartedAt: number
   nextStepIndex: number
   eventSeq: number
+  /** 运行使用的定义（human_approval 恢复执行时重新求值下游节点） */
+  definition?: WorkflowDefinitionJson
+  /** human_approval 暂停时的节点状态/输出快照 */
+  executionState?: MockExecutionState
+  /** 当前正在等待决定的审批（用于超时检查） */
+  waitingApproval?: { nodeId: string; approvalId: number; deadlineAt: number } | null
 }
 
 export interface MockRunLogRecord {
@@ -152,6 +171,22 @@ export interface MockRunLogRecord {
   level: 'debug' | 'info' | 'warn' | 'error'
   message: string
   fields: Record<string, unknown> | null
+  createdAt: string
+}
+
+export interface MockApprovalRecord {
+  id: number
+  runId: number
+  workflowId: number
+  workflowName: string
+  nodeId: string
+  /** 审批人固定为运行触发者 */
+  approverUserId: number
+  title: string
+  description: string
+  status: 'pending' | 'approved' | 'rejected' | 'canceled'
+  decisionComment: string
+  decidedAt: string | null
   createdAt: string
 }
 
@@ -198,6 +233,7 @@ export interface MockDb {
     runLog: number
     knowledgeBase: number
     document: number
+    approval: number
   }
   users: MockUserRecord[]
   refreshTokens: MockRefreshTokenRecord[]
@@ -208,6 +244,7 @@ export interface MockDb {
   runLogs: MockRunLogRecord[]
   knowledgeBases: MockKnowledgeBaseRecord[]
   documents: MockDocumentRecord[]
+  approvals: MockApprovalRecord[]
 }
 
 const STORAGE_KEY = 'flowpilot.mock.db.v1'
@@ -217,7 +254,7 @@ let memoryFallback: MockDb | null = null
 function createSeedDb(): MockDb {
   const now = new Date().toISOString()
   return {
-    nextId: { user: 2, modelConfig: 1, workflow: 1, workflowVersion: 1, run: 1, nodeRun: 1, runLog: 1, knowledgeBase: 1, document: 1 },
+    nextId: { user: 2, modelConfig: 1, workflow: 1, workflowVersion: 1, run: 1, nodeRun: 1, runLog: 1, knowledgeBase: 1, document: 1, approval: 1 },
     users: [
       {
         id: 1,
@@ -238,6 +275,7 @@ function createSeedDb(): MockDb {
     runLogs: [],
     knowledgeBases: [],
     documents: [],
+    approvals: [],
   }
 }
 
@@ -261,6 +299,8 @@ function hydrateDb(db: MockDb): MockDb {
   db.runLogs = Array.isArray(db.runLogs) ? db.runLogs : []
   db.knowledgeBases = Array.isArray(db.knowledgeBases) ? db.knowledgeBases : []
   db.documents = Array.isArray(db.documents) ? db.documents : []
+  db.approvals = Array.isArray(db.approvals) ? db.approvals : []
+  db.nextId.approval = typeof db.nextId.approval === 'number' ? db.nextId.approval : 1
   db.nextId.workflow = typeof db.nextId.workflow === 'number' ? db.nextId.workflow : 1
   db.nextId.workflowVersion =
     typeof db.nextId.workflowVersion === 'number' ? db.nextId.workflowVersion : 1

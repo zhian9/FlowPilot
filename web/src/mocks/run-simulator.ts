@@ -20,7 +20,9 @@ import type {
 } from '@/api/types'
 
 import type {
+  MockApprovalRecord,
   MockDb,
+  MockExecutionState,
   MockNodeRunRecord,
   MockRunLogRecord,
   MockRunRecord,
@@ -191,6 +193,7 @@ interface SimNode {
   type: string
   name: string
   config: Record<string, unknown>
+  timeoutMs?: number
 }
 
 interface SimEdge {
@@ -611,7 +614,7 @@ function executeSimNode(
 // ---------------------------------------------------------------------------
 
 interface SimEvent {
-  kind: 'exec' | 'skipped'
+  kind: 'exec' | 'skipped' | 'approval_wait'
   nodeId: string
   ok?: boolean
   input?: unknown
@@ -619,13 +622,17 @@ interface SimEvent {
   errorCode?: string | null
   errorMessage?: string | null
   logs?: MockRunStepLog[]
+  /** 审批恢复后节点完成：不再重复发送 node.started */
+  skipStarted?: boolean
+  /** approval_wait 步骤的节点超时（毫秒） */
+  timeoutMs?: number
 }
 
 export interface BuildRunPlanArgs {
   definition: WorkflowDefinitionJson
   runId: number
   runMode: 'debug' | 'published'
-  triggerSource: string
+  triggerSource: 'web_debug' | 'web_published' | 'miniprogram'
   rawInput: Record<string, unknown>
   validatedInput: Record<string, unknown>
   chatModelIds: ReadonlySet<number>
@@ -635,15 +642,22 @@ export interface BuildRunPlanArgs {
 export interface BuildRunPlanResult {
   nodeRuns: MockNodeRunRecord[]
   plan: MockRunStep[]
-  finalStatus: 'succeeded' | 'failed'
+  finalStatus: 'succeeded' | 'failed' | 'waiting_approval'
   finalOutput: Record<string, unknown> | null
   finalErrorCode: string | null
   finalErrorMessage: string | null
+  executionState: MockExecutionState
 }
 
-export function buildRunPlan(args: BuildRunPlanArgs): BuildRunPlanResult {
-  const rawNodes = Array.isArray(args.definition.nodes) ? args.definition.nodes : []
-  const rawEdges = Array.isArray(args.definition.edges) ? args.definition.edges : []
+interface SimGraph {
+  nodes: SimNode[]
+  edges: SimEdge[]
+  nodeById: Map<string, SimNode>
+}
+
+function parseSimGraph(definition: WorkflowDefinitionJson): SimGraph {
+  const rawNodes = Array.isArray(definition.nodes) ? definition.nodes : []
+  const rawEdges = Array.isArray(definition.edges) ? definition.edges : []
 
   const nodes: SimNode[] = []
   for (const item of rawNodes) {
@@ -653,6 +667,7 @@ export function buildRunPlan(args: BuildRunPlanArgs): BuildRunPlanResult {
       type: item.type,
       name: typeof item.name === 'string' && item.name.trim() ? item.name : item.type,
       config: isRecord(item.config) ? item.config : {},
+      timeoutMs: typeof item.timeoutMs === 'number' ? item.timeoutMs : undefined,
     })
   }
   const nodeById = new Map(nodes.map((node) => [node.id, node]))
@@ -667,34 +682,73 @@ export function buildRunPlan(args: BuildRunPlanArgs): BuildRunPlanResult {
       target: item.target,
     })
   }
+  return { nodes, edges, nodeById }
+}
 
-  const statusMap = new Map<string, NodeRunStatus>(nodes.map((node) => [node.id, 'pending']))
-  const outputs = new Map<string, unknown>()
+interface SimContext {
+  runId: number
+  runMode: 'debug' | 'published'
+  triggerSource: 'web_debug' | 'web_published' | 'miniprogram'
+  startValidatedInput: Record<string, unknown>
+  chatModelIds: ReadonlySet<number>
+}
+
+interface ExecuteSegmentResult {
+  events: SimEvent[]
+  state: MockExecutionState
+  waitingApproval: { nodeId: string; input: { title: string; description: string }; timeoutMs: number } | null
+  failure: { nodeId: string; code: string; message: string } | null
+  finalStatus: 'succeeded' | 'failed' | null
+  finalOutput: Record<string, unknown> | null
+  finalErrorCode: string | null
+  finalErrorMessage: string | null
+}
+
+const DEFAULT_APPROVAL_TIMEOUT_MS = 300000
+
+/** 从给定状态执行节点，直到运行结束或停在 human_approval 等待审批。 */
+function executeNodes(
+  nodes: SimNode[],
+  edges: SimEdge[],
+  ctx: SimContext,
+  initialState?: MockExecutionState | null,
+): ExecuteSegmentResult {
+  const nodeById = new Map(nodes.map((node) => [node.id, node]))
+  const statusMap = new Map<string, NodeRunStatus>()
+  for (const node of nodes) {
+    statusMap.set(node.id, initialState?.statuses[node.id] ?? 'pending')
+  }
+  const outputs = new Map<string, unknown>(Object.entries(initialState?.outputs ?? {}))
   const events: SimEvent[] = []
-  const runCtx = { id: args.runId, mode: args.runMode, triggerSource: args.triggerSource }
+  const runCtx = { id: ctx.runId, mode: ctx.runMode, triggerSource: ctx.triggerSource }
   const buildScope = (): Record<string, unknown> => {
     const scope: Record<string, unknown> = { run: runCtx }
     for (const [key, value] of outputs) scope[key] = value
     return scope
   }
+  const serializeState = (): MockExecutionState => ({
+    statuses: Object.fromEntries(statusMap) as MockExecutionState['statuses'],
+    outputs: Object.fromEntries(outputs),
+  })
 
   let failure: { nodeId: string; code: string; message: string } | null = null
+  let waitingApproval: ExecuteSegmentResult['waitingApproval'] = null
   let progressed = true
-  while (progressed && !failure) {
+  while (progressed && !failure && !waitingApproval) {
     progressed = false
     for (const node of nodes) {
       if (statusMap.get(node.id) !== 'pending') continue
 
       if (node.type === 'start') {
         statusMap.set(node.id, 'succeeded')
-        outputs.set(node.id, cloneJson(args.validatedInput))
+        outputs.set(node.id, cloneJson(ctx.startValidatedInput))
         events.push({
           kind: 'exec',
           nodeId: node.id,
           ok: true,
           // start 节点 input 记录归一化输入（与 workflow_runs.input 相同，workflow-engine.md 7.3）
-          input: cloneJson(args.validatedInput),
-          output: cloneJson(args.validatedInput),
+          input: cloneJson(ctx.startValidatedInput),
+          output: cloneJson(ctx.startValidatedInput),
         })
         progressed = true
         continue
@@ -733,10 +787,40 @@ export function buildRunPlan(args: BuildRunPlanArgs): BuildRunPlanResult {
         continue
       }
 
+      if (node.type === 'human_approval') {
+        const scope = buildScope()
+        const title = stringifyValue(evalTemplate(typeof node.config.title === 'string' ? node.config.title : '', scope))
+        const description = stringifyValue(
+          evalTemplate(typeof node.config.description === 'string' ? node.config.description : '', scope),
+        )
+        const input = { title, description }
+        if (title.trim() === '') {
+          statusMap.set(node.id, 'failed')
+          events.push({
+            kind: 'exec',
+            nodeId: node.id,
+            ok: false,
+            input,
+            output: null,
+            errorCode: 'NODE_EXECUTION_FAILED',
+            errorMessage: '审批标题不能为空',
+          })
+          failure = { nodeId: node.id, code: 'NODE_EXECUTION_FAILED', message: '审批标题不能为空' }
+          progressed = true
+          break
+        }
+        statusMap.set(node.id, 'running')
+        const timeoutMs = node.timeoutMs ?? DEFAULT_APPROVAL_TIMEOUT_MS
+        events.push({ kind: 'approval_wait', nodeId: node.id, input, timeoutMs })
+        waitingApproval = { nodeId: node.id, input, timeoutMs }
+        progressed = true
+        break
+      }
+
       const outcome = executeSimNode(node, {
         scope: buildScope(),
-        startValidatedInput: args.validatedInput,
-        chatModelIds: args.chatModelIds,
+        startValidatedInput: ctx.startValidatedInput,
+        chatModelIds: ctx.chatModelIds,
       })
       if (outcome.ok) {
         statusMap.set(node.id, 'succeeded')
@@ -773,32 +857,18 @@ export function buildRunPlan(args: BuildRunPlanArgs): BuildRunPlanResult {
     }
   }
 
-  // 构建时间偏移计划
-  let cursor = 150
-  const plan: MockRunStep[] = [{ at: cursor, kind: 'run.started' }]
-  events.forEach((event, index) => {
-    if (event.kind === 'skipped') {
-      cursor += 160
-      plan.push({ at: cursor, kind: 'node.skipped', nodeId: event.nodeId, status: 'skipped', durationMs: 0 })
-      return
+  if (waitingApproval) {
+    return {
+      events,
+      state: serializeState(),
+      waitingApproval,
+      failure: null,
+      finalStatus: null,
+      finalOutput: null,
+      finalErrorCode: null,
+      finalErrorMessage: null,
     }
-    cursor += 180
-    plan.push({ at: cursor, kind: 'node.started', nodeId: event.nodeId })
-    const durationMs = 320 + ((index * 97) % 380)
-    cursor += durationMs
-    plan.push({
-      at: cursor,
-      kind: 'node.finished',
-      nodeId: event.nodeId,
-      status: event.ok ? 'succeeded' : 'failed',
-      input: event.input ?? null,
-      output: event.output ?? null,
-      errorCode: event.errorCode ?? null,
-      errorMessage: event.errorMessage ?? null,
-      durationMs,
-      logs: event.logs,
-    })
-  })
+  }
 
   let finalStatus: 'succeeded' | 'failed' = 'succeeded'
   let finalOutput: Record<string, unknown> | null = null
@@ -826,16 +896,97 @@ export function buildRunPlan(args: BuildRunPlanArgs): BuildRunPlanResult {
     }
   }
 
-  cursor += 180
-  plan.push({
-    at: cursor,
-    kind: 'run.finished',
-    status: finalStatus,
-    output: finalOutput,
-    errorCode: finalErrorCode,
-    errorMessage: finalErrorMessage,
-    durationMs: cursor,
+  return {
+    events,
+    state: serializeState(),
+    waitingApproval: null,
+    failure,
+    finalStatus,
+    finalOutput,
+    finalErrorCode,
+    finalErrorMessage,
+  }
+}
+
+/** 把执行事件转换为带时间偏移的计划步骤。 */
+function buildPlanSteps(
+  events: SimEvent[],
+  startCursor: number,
+): { steps: MockRunStep[]; cursor: number } {
+  let cursor = startCursor
+  const steps: MockRunStep[] = []
+  events.forEach((event, index) => {
+    if (event.kind === 'skipped') {
+      cursor += 160
+      steps.push({ at: cursor, kind: 'node.skipped', nodeId: event.nodeId, status: 'skipped', durationMs: 0 })
+      return
+    }
+    if (event.kind === 'approval_wait') {
+      cursor += 180
+      steps.push({ at: cursor, kind: 'node.started', nodeId: event.nodeId })
+      steps.push({
+        at: cursor,
+        kind: 'approval.wait',
+        nodeId: event.nodeId,
+        input: event.input ?? null,
+        timeoutMs: event.timeoutMs,
+        durationMs: 0,
+      })
+      return
+    }
+    if (!event.skipStarted) {
+      cursor += 180
+      steps.push({ at: cursor, kind: 'node.started', nodeId: event.nodeId })
+    } else {
+      cursor += 40
+    }
+    const durationMs = event.skipStarted ? 120 : 320 + ((index * 97) % 380)
+    cursor += durationMs
+    steps.push({
+      at: cursor,
+      kind: 'node.finished',
+      nodeId: event.nodeId,
+      status: event.ok ? 'succeeded' : 'failed',
+      input: event.input ?? null,
+      output: event.output ?? null,
+      errorCode: event.errorCode ?? null,
+      errorMessage: event.errorMessage ?? null,
+      durationMs,
+      logs: event.logs,
+    })
   })
+  return { steps, cursor }
+}
+
+export function buildRunPlan(args: BuildRunPlanArgs): BuildRunPlanResult {
+  const graph = parseSimGraph(args.definition)
+  const { nodes } = graph
+  const result = executeNodes(graph.nodes, graph.edges, {
+    runId: args.runId,
+    runMode: args.runMode,
+    triggerSource: args.triggerSource,
+    startValidatedInput: args.validatedInput,
+    chatModelIds: args.chatModelIds,
+  })
+
+  let cursor = 150
+  const plan: MockRunStep[] = [{ at: cursor, kind: 'run.started' }]
+  const built = buildPlanSteps(result.events, cursor)
+  plan.push(...built.steps)
+  cursor = built.cursor
+
+  if (!result.waitingApproval) {
+    cursor += 180
+    plan.push({
+      at: cursor,
+      kind: 'run.finished',
+      status: result.finalStatus ?? 'succeeded',
+      output: result.finalOutput,
+      errorCode: result.finalErrorCode,
+      errorMessage: result.finalErrorMessage,
+      durationMs: cursor,
+    })
+  }
 
   const nodeRuns: MockNodeRunRecord[] = nodes.map((node) => ({
     id: args.allocateNodeRunId(),
@@ -854,7 +1005,151 @@ export function buildRunPlan(args: BuildRunPlanArgs): BuildRunPlanResult {
     durationMs: null,
   }))
 
-  return { nodeRuns, plan, finalStatus, finalOutput, finalErrorCode, finalErrorMessage }
+  return {
+    nodeRuns,
+    plan,
+    finalStatus: result.waitingApproval
+      ? 'waiting_approval'
+      : (result.finalStatus ?? 'succeeded'),
+    finalOutput: result.finalOutput,
+    finalErrorCode: result.finalErrorCode,
+    finalErrorMessage: result.finalErrorMessage,
+    executionState: result.state,
+  }
+}
+
+function stateFromRun(run: MockRunRecord): MockExecutionState {
+  if (run.executionState) return run.executionState
+  return {
+    statuses: Object.fromEntries(run.nodeRuns.map((item) => [item.nodeId, item.status])) as MockExecutionState['statuses'],
+    outputs: Object.fromEntries(
+      run.nodeRuns
+        .filter((item) => item.status === 'succeeded' && item.output !== null && item.output !== undefined)
+        .map((item) => [item.nodeId, item.output]),
+    ),
+  }
+}
+
+function chatModelIdsForOwner(db: MockDb, ownerId: number): Set<number> {
+  return new Set(
+    db.modelConfigs
+      .filter((config) => config.userId === ownerId && config.kind === 'chat')
+      .map((config) => config.id),
+  )
+}
+
+/**
+ * 审批决定后恢复运行：approved 完成节点并继续执行后续节点；rejected 以 APPROVAL_REJECTED 失败终止。
+ * 修改 approval / run.plan / run.executionState；调用方负责持久化并推进/广播事件。
+ */
+export function resumeRunAfterApproval(
+  db: MockDb,
+  run: MockRunRecord,
+  approval: MockApprovalRecord,
+  decision: 'approved' | 'rejected',
+  comment: string,
+  nowMs: number,
+): void {
+  const nowIso = new Date(nowMs).toISOString()
+  approval.status = decision
+  approval.decisionComment = comment
+  approval.decidedAt = nowIso
+  run.waitingApproval = null
+
+  const elapsed = Math.max(0, nowMs - run.planStartedAt)
+  const nodeRun = run.nodeRuns.find((item) => item.nodeId === approval.nodeId)
+  const nodeName = nodeRun?.nodeName ?? approval.nodeId
+  const input = { title: approval.title, description: approval.description }
+  const state = stateFromRun(run)
+
+  if (decision === 'rejected') {
+    const message = comment ? `人工审批被拒绝：${comment}` : '人工审批被拒绝'
+    state.statuses[approval.nodeId] = 'failed'
+    run.executionState = state
+    const built = buildPlanSteps(
+      [
+        {
+          kind: 'exec',
+          nodeId: approval.nodeId,
+          ok: false,
+          input,
+          output: null,
+          errorCode: 'APPROVAL_REJECTED',
+          errorMessage: message,
+          skipStarted: true,
+        },
+      ],
+      elapsed,
+    )
+    const finishCursor = built.cursor + 180
+    run.plan.push(...built.steps, {
+      at: finishCursor,
+      kind: 'run.finished',
+      status: 'failed',
+      output: null,
+      errorCode: 'APPROVAL_REJECTED',
+      errorMessage: `节点「${nodeName}」执行失败：${message}`,
+      durationMs: finishCursor,
+    })
+    return
+  }
+
+  state.statuses[approval.nodeId] = 'succeeded'
+  state.outputs[approval.nodeId] = { approved: true, comment }
+  run.executionState = state
+
+  if (!run.definition) {
+    const built = buildPlanSteps(
+      [
+        {
+          kind: 'exec',
+          nodeId: approval.nodeId,
+          ok: true,
+          input,
+          output: { approved: true, comment },
+          skipStarted: true,
+        },
+      ],
+      elapsed,
+    )
+    run.plan.push(...built.steps)
+    return
+  }
+
+  const graph = parseSimGraph(run.definition)
+  const result = executeNodes(graph.nodes, graph.edges, {
+    runId: run.id,
+    runMode: run.runMode,
+    triggerSource: run.triggerSource,
+    startValidatedInput: run.input,
+    chatModelIds: chatModelIdsForOwner(db, run.workflowOwnerId),
+  }, state)
+  run.executionState = result.state
+  const events: SimEvent[] = [
+    {
+      kind: 'exec',
+      nodeId: approval.nodeId,
+      ok: true,
+      input,
+      output: { approved: true, comment },
+      skipStarted: true,
+    },
+    ...result.events,
+  ]
+  const built = buildPlanSteps(events, elapsed)
+  run.plan.push(...built.steps)
+  if (!result.waitingApproval) {
+    const finishCursor = built.cursor + 180
+    run.plan.push({
+      at: finishCursor,
+      kind: 'run.finished',
+      status: result.finalStatus ?? 'succeeded',
+      output: result.finalOutput,
+      errorCode: result.finalErrorCode,
+      errorMessage: result.finalErrorMessage,
+      durationMs: finishCursor,
+    })
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -941,6 +1236,46 @@ function applyStep(
         },
         events,
       )
+      break
+    }
+    case 'approval.wait': {
+      if (!nodeRun) break
+      const input = isRecord(step.input) ? step.input : {}
+      const title = typeof input.title === 'string' ? input.title : ''
+      const description = typeof input.description === 'string' ? input.description : ''
+      nodeRun.input = { title, description }
+      let approval = db.approvals.find(
+        (item) => item.runId === run.id && item.nodeId === nodeRun.nodeId,
+      )
+      if (!approval) {
+        approval = {
+          id: db.nextId.approval,
+          runId: run.id,
+          workflowId: run.workflowId,
+          workflowName: run.workflowName,
+          nodeId: nodeRun.nodeId,
+          approverUserId: run.triggeredBy,
+          title,
+          description,
+          status: 'pending',
+          decisionComment: '',
+          decidedAt: null,
+          createdAt: atIso,
+        }
+        db.nextId.approval += 1
+        db.approvals.push(approval)
+      } else if (approval.status === 'canceled') {
+        approval.status = 'pending'
+        approval.title = title
+        approval.description = description
+        approval.decisionComment = ''
+        approval.decidedAt = null
+      }
+      run.waitingApproval = {
+        nodeId: nodeRun.nodeId,
+        approvalId: approval.id,
+        deadlineAt: run.planStartedAt + step.at + (step.timeoutMs ?? DEFAULT_APPROVAL_TIMEOUT_MS),
+      }
       break
     }
     case 'node.finished': {
@@ -1068,6 +1403,36 @@ function applyStep(
 export function advanceRun(db: MockDb, run: MockRunRecord): MockRunEvent[] {
   const events: MockRunEvent[] = []
   if (isTerminalRunStatus(run.status)) return events
+  if (run.waitingApproval && Date.now() >= run.waitingApproval.deadlineAt) {
+    const waiting = run.waitingApproval
+    const currentElapsed = Math.max(0, Date.now() - run.planStartedAt)
+    const approval = db.approvals.find((item) => item.id === waiting.approvalId)
+    if (approval && approval.status === 'pending') approval.status = 'canceled'
+    const nodeRun = run.nodeRuns.find((item) => item.nodeId === waiting.nodeId)
+    run.waitingApproval = null
+    run.plan.push(
+      {
+        at: currentElapsed,
+        kind: 'node.finished',
+        nodeId: waiting.nodeId,
+        status: 'failed',
+        input: nodeRun?.input ?? null,
+        output: null,
+        errorCode: 'NODE_TIMEOUT',
+        errorMessage: '节点执行超时',
+        durationMs: currentElapsed,
+      },
+      {
+        at: currentElapsed,
+        kind: 'run.finished',
+        status: 'failed',
+        output: null,
+        errorCode: 'NODE_TIMEOUT',
+        errorMessage: `节点「${nodeRun?.nodeName ?? waiting.nodeId}」执行失败：节点执行超时`,
+        durationMs: currentElapsed,
+      },
+    )
+  }
   const elapsed = Date.now() - run.planStartedAt
   while (run.nextStepIndex < run.plan.length) {
     const step = run.plan[run.nextStepIndex]

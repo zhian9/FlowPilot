@@ -195,6 +195,11 @@ function collectTemplateStrings(node: Record<string, unknown>): TemplateRef[] {
       push('.config.input', config.input)
       break
     }
+    case 'human_approval': {
+      push('.config.title', config.title)
+      push('.config.description', config.description)
+      break
+    }
     case 'agent': {
       push('.config.systemPrompt', config.systemPrompt)
       push('.config.userPrompt', config.userPrompt)
@@ -655,6 +660,21 @@ export function validateWorkflowDefinition(
             push(makeError('INVALID_CONFIG', `json_parse.path 长度不能超过 ${DEFINITION_LIMITS.MAX_JSON_PARSE_PATH_LENGTH} 个字符`, { nodeId: nodeIdForError, path: `${path}.config.path` }))
           } else if (config.path !== '' && !JSON_PARSE_PATH_PATTERN.test(config.path)) {
             push(makeError('INVALID_CONFIG', `json_parse.path 格式不合法：${config.path}`, { nodeId: nodeIdForError, path: `${path}.config.path` }))
+          }
+        }
+        break
+      }
+      case 'human_approval': {
+        if (typeof config.title !== 'string') {
+          push(makeError('INVALID_CONFIG', 'human_approval 节点缺少 title', { nodeId: nodeIdForError, path: `${path}.config.title` }))
+        } else if (config.title.length > DEFINITION_LIMITS.MAX_APPROVAL_TITLE_LENGTH) {
+          push(makeError('INVALID_CONFIG', `human_approval.title 长度不能超过 ${DEFINITION_LIMITS.MAX_APPROVAL_TITLE_LENGTH} 个字符`, { nodeId: nodeIdForError, path: `${path}.config.title` }))
+        }
+        if (config.description !== undefined && config.description !== null) {
+          if (typeof config.description !== 'string') {
+            push(makeError('INVALID_CONFIG', 'human_approval.description 必须是字符串', { nodeId: nodeIdForError, path: `${path}.config.description` }))
+          } else if (config.description.length > DEFINITION_LIMITS.MAX_APPROVAL_DESCRIPTION_LENGTH) {
+            push(makeError('INVALID_CONFIG', `human_approval.description 长度不能超过 ${DEFINITION_LIMITS.MAX_APPROVAL_DESCRIPTION_LENGTH} 个字符`, { nodeId: nodeIdForError, path: `${path}.config.description` }))
           }
         }
         break

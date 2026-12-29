@@ -60,6 +60,7 @@ export function EditorWorkspace({ workflow }: EditorWorkspaceProps) {
   const [offlining, setOfflining] = useState(false)
   const [offlineError, setOfflineError] = useState<string | null>(null)
   const [versionsOpen, setVersionsOpen] = useState(false)
+  const [debugReloadToken, setDebugReloadToken] = useState(0)
 
   const saveState = useEditorStore((state) => state.saveState)
   const saveError = useEditorStore((state) => state.saveError)
@@ -69,7 +70,7 @@ export function EditorWorkspace({ workflow }: EditorWorkspaceProps) {
   const workflowId = workflow.id
 
   // 调试运行实时流：SSE（失败重连一次后降级轮询）；结果同步到编辑器 store 供画布/调试面板使用
-  const stream = useRunStream(debugRunId)
+  const stream = useRunStream(debugRunId, debugReloadToken)
   useEffect(() => {
     if (debugRunId === null) return
     useEditorStore.getState().syncDebugStream({
@@ -454,6 +455,7 @@ export function EditorWorkspace({ workflow }: EditorWorkspaceProps) {
                 ensureSaved={ensureSaved}
                 onShowValidation={() => setBottomPanel('validation')}
                 onClose={handleCloseDebug}
+                onRefreshRun={() => setDebugReloadToken((token) => token + 1)}
               />
             </div>
           ) : null}

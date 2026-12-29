@@ -49,7 +49,7 @@ describe('createDefaultDefinition', () => {
 })
 
 describe('createDefaultNodeConfig', () => {
-  it('为 8 种节点类型返回可序列化的默认配置对象', () => {
+  it('为 9 种节点类型返回可序列化的默认配置对象', () => {
     for (const type of NODE_TYPES) {
       const config = createDefaultNodeConfig(type)
       expect(typeof config).toBe('object')
@@ -93,6 +93,21 @@ describe('createDefaultNodeConfig', () => {
     expect(createDefaultNodeConfig('json_parse')).toEqual({
       input: '',
       path: '',
+    })
+    expect(createDefaultNodeConfig('human_approval')).toEqual({
+      title: '',
+      description: '',
+    })
+  })
+
+  it('human_approval 节点元信息：默认名、默认超时 300000ms、不支持 retry', () => {
+    expect(NODE_TYPE_META.human_approval).toMatchObject({
+      label: '人工审批',
+      defaultName: '人工审批',
+      defaultTimeoutMs: 300000,
+      supportsRetry: false,
+      targetHandle: 'in',
+      sourceHandles: ['out'],
     })
   })
 

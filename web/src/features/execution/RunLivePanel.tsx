@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import { getErrorMessage, runsApi } from '@/api'
+import { ApprovalCard } from '@/features/approvals/ApprovalCard'
 import { Button } from '@/components/ui/button'
 import { formatDateTime, formatDuration } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -11,6 +12,7 @@ import { cn } from '@/lib/utils'
 import { JsonView } from './JsonView'
 import { RunLogList } from './RunLogList'
 import { NodeRunStatusBadge, RunStatusBadge, isTerminalRunStatus } from './status'
+import { useRunApprovals } from './useRunApprovals'
 import { useRunStream } from './useRunStream'
 
 interface RunLivePanelProps {
@@ -31,6 +33,7 @@ const CONNECTION_LABEL: Record<string, string> = {
 export function RunLivePanel({ runId, className }: RunLivePanelProps) {
   const [reloadToken, setReloadToken] = useState(0)
   const { run, logs, connection, error } = useRunStream(runId, reloadToken)
+  const runApprovals = useRunApprovals(run, runId)
   const [cancelling, setCancelling] = useState(false)
 
   const terminal = run ? isTerminalRunStatus(run.status) : false
@@ -118,6 +121,28 @@ export function RunLivePanel({ runId, className }: RunLivePanelProps) {
             >
               <span className="font-mono font-medium">{run.errorCode}</span>：{run.errorMessage ?? ''}
             </div>
+          ) : null}
+
+          {runApprovals.approvals.length > 0 ? (
+            <section
+              className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/5 p-3"
+              data-testid="live-approval-section"
+              aria-label="待审批"
+            >
+              <p className="text-sm font-medium">待审批（{runApprovals.approvals.length}）</p>
+              {runApprovals.approvals.map((approval) => (
+                <ApprovalCard
+                  key={approval.id}
+                  approval={approval}
+                  testIdPrefix="live-approval"
+                  onDecided={() => {
+                    runApprovals.refresh()
+                    setReloadToken((token) => token + 1)
+                  }}
+                  onStale={runApprovals.refresh}
+                />
+              ))}
+            </section>
           ) : null}
 
           <div>

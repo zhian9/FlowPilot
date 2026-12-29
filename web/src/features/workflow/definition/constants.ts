@@ -117,6 +117,16 @@ export const NODE_TYPE_META: Record<NodeType, NodeTypeMeta> = {
     sourceHandles: [HANDLE.OUT],
     description: '解析 JSON 字符串并按静态路径提取字段',
   },
+  human_approval: {
+    type: 'human_approval',
+    label: '人工审批',
+    defaultName: '人工审批',
+    defaultTimeoutMs: 300000,
+    supportsRetry: false,
+    targetHandle: HANDLE.IN,
+    sourceHandles: [HANDLE.OUT],
+    description: '等待运行触发者审批（通过 / 拒绝）后继续',
+  },
 }
 
 /** 支持重试配置的节点类型。 */
@@ -184,6 +194,8 @@ export const DEFINITION_LIMITS = {
   DEFAULT_AGENT_MAX_ITERATIONS: 5,
   MAX_AGENT_TOOL_DESCRIPTION_LENGTH: 200,
   MAX_JSON_PARSE_PATH_LENGTH: 200,
+  MAX_APPROVAL_TITLE_LENGTH: 200,
+  MAX_APPROVAL_DESCRIPTION_LENGTH: 2000,
   DEFAULT_RETRY_MAX_ATTEMPTS: 1,
   DEFAULT_RETRY_BACKOFF_MS: 500,
   /** http 请求禁用请求头 */
@@ -296,6 +308,7 @@ export const RUNTIME_ERROR_LABELS: Record<string, string> = {
   AGENT_MAX_ITERATIONS: 'Agent 达到最大迭代轮数',
   JSON_PARSE_FAILED: 'JSON 解析失败',
   JSON_PATH_NOT_FOUND: 'JSON 路径不存在',
+  APPROVAL_REJECTED: '人工审批被拒绝',
   HTTP_REQUEST_FAILED: 'HTTP 请求失败',
   SSRF_BLOCKED: '目标地址被安全策略拒绝',
   KNOWLEDGE_BASE_NOT_FOUND: '知识库不存在',

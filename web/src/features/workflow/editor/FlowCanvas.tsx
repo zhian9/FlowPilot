@@ -32,6 +32,7 @@ const MINIMAP_COLORS: Record<string, string> = {
   knowledge: '#14b8a6',
   agent: '#d946ef',
   json_parse: '#84cc16',
+  human_approval: '#f97316',
   unknown: '#94a3b8',
 }
 

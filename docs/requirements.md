@@ -268,3 +268,15 @@ FlowPilot 是一个基于大语言模型的智能 Agent 工作流平台。用户
 | FR-AGENT-04 | M | 校验器支持 `agent` 的配置、模板祖先引用、模型配置与工具知识库归属校验；`human_approval` / `code` 继续返回 `UNKNOWN_NODE_TYPE` |
 | FR-AGENT-05 | M | Web 编辑器提供 `agent` 节点面板、配置表单（工具列表编辑、变量选择器）、校验定位；Mock 与真实后端行为一致，并补充 E2E |
 | FR-AGENT-06 | S | 运行日志记录每轮模型调用（iteration/tokens/toolCallCount）与每次工具调用（iteration/tool/toolType/durationMs/errorCode?），不记录密钥与完整请求体 |
+
+### 9.2 V2-R2：JSON 解析与字段提取节点（`json_parse`）
+
+契约见 `workflow-engine.md` 4.8 与 ADR-0006。
+
+| 编号 | 优先级 | 需求 |
+| --- | --- | --- |
+| FR-JSON-01 | M | 新增 `json_parse` 节点：对 `input` 模板求值后的字符串做 RFC 8259 JSON 解析，按静态 `path`（可省略）提取字段，输出 `{value}` |
+| FR-JSON-02 | M | 非法输入/非法 JSON 返回 `JSON_PARSE_FAILED`；路径不存在或类型不匹配返回 `JSON_PATH_NOT_FOUND`；均不可重试 |
+| FR-JSON-03 | M | 校验器校验 `input` 模板（祖先引用）与 `path` 静态格式；`retry` 不支持；默认超时 5000ms |
+| FR-JSON-04 | M | Web 编辑器提供 `json_parse` 节点面板、配置表单（input 模板/变量选择器 + path）与输出展示；Mock 与真实后端一致 |
+| FR-JSON-05 | S | 补充后端单测（解析/路径/错误码/校验）与前端 Mock/E2E 用例 |

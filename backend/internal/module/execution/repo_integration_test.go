@@ -86,8 +86,9 @@ func TestRepoIntegration_RunLifecycle(t *testing.T) {
 	if err := repo.CreateRun(ctx, run); err != nil {
 		t.Fatalf("CreateRun() error = %v (did you run `make migrate`?)", err)
 	}
+	runIDs := []int64{run.ID}
 	t.Cleanup(func() {
-		if err := db.Exec("DELETE FROM workflow_runs WHERE id IN ?", []int64{run.ID}).Error; err != nil {
+		if err := db.Exec("DELETE FROM workflow_runs WHERE id IN ?", runIDs).Error; err != nil {
 			t.Logf("cleanup runs: %v", err)
 		}
 	})
@@ -278,6 +279,7 @@ func TestRepoIntegration_RunLifecycle(t *testing.T) {
 	if err := repo.CreateRun(ctx, pending); err != nil {
 		t.Fatalf("CreateRun(pending) error = %v", err)
 	}
+	runIDs = append(runIDs, pending.ID)
 	ok, err = repo.MarkPendingRunCanceled(ctx, pending.ID, now)
 	if err != nil || !ok {
 		t.Fatalf("MarkPendingRunCanceled() = %v, %v", ok, err)

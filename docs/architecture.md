@@ -340,9 +340,13 @@ DocWorker（消费组 doc-workers）
 | `DOC_WORKERS` | DocWorker 并发数 | `2` |
 | `HTTP_NODE_ALLOW_PRIVATE` | 允许 http 节点访问内网（仅本地调试） | `false` |
 | `CORS_ALLOWED_ORIGINS` | 逗号分隔 | `http://localhost:5173` |
-| `RATE_LIMIT_*` | 登录/运行次数限制 | 见 risks.md |
+| `RATE_LIMIT_LOGIN_MAX_ATTEMPTS` / `RATE_LIMIT_LOGIN_WINDOW` | 同一用户名连续登录失败上限 / 窗口 | `5` / `5m` |
+| `RATE_LIMIT_MAX_CONCURRENT_RUNS` | 单用户同时 `pending`/`running` 的运行数上限 | `2` |
+| `RATE_LIMIT_DAILY_RUNS` | 单用户每日创建运行数上限 | `200` |
 
 启动时 `config.Load()` 校验必填项与密钥长度，缺失即失败退出并打印明确提示。
+
+说明：`MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY` 为必填（不设代码内默认值，避免硬编码凭据；与 `deploy/.env` 的 `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` 保持一致）。Qdrant 在 P0 的健康检查使用 HTTP `QDRANT_URL` 的 `/healthz`；P4 实现向量检索时再确定使用 REST 还是 gRPC 官方客户端（若用 gRPC 需新增 `QDRANT_GRPC_ADDR` 并同步本节）。
 
 ## 11. 部署拓扑（Docker Compose）
 

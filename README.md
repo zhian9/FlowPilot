@@ -72,9 +72,11 @@ FlowPilot/
    make ps      # mysql / redis / qdrant / minio 均为 healthy
    ```
 
-2. 启动后端（P0 完成后可用，环境变量模板见 `backend/configs/.env.example`）：
+2. 启动后端：
 
    ```bash
+   cp backend/configs/.env.example backend/.env
+   # 按文件内说明生成并填入 JWT_SECRET、MODEL_CONFIG_ENC_KEY，并与 deploy/.env 的 MinIO 凭据保持一致
    make migrate
    make run-backend        # 默认监听 :8080
    curl http://localhost:8080/healthz

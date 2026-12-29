@@ -52,7 +52,7 @@ FlowPilot/
 
 ## 快速开始
 
-> P0 完成后在此补充"起中间件 → 迁移 → 启动后端 → 启动 Web"的完整命令。当前只列出前置条件。
+> P0 进行中：中间件编排（`deploy/docker-compose.yml`）与根目录 `Makefile` 已就绪；`backend/`、`web/` 代码由各 Agent 按 `docs/roadmap.md` P0 创建，完成后以下命令即可直接运行。
 
 前置条件：
 
@@ -61,6 +61,31 @@ FlowPilot/
 - Docker Desktop（需验证 `docker compose version` 可用）
 - DeepSeek API Key（或其他 OpenAI 兼容对话服务）
 - 一个 OpenAI 兼容 Embedding 服务（如硅基流动 BGE-M3、阿里云百炼、本地 Ollama）；DeepSeek 官方 API 不提供向量模型
+
+步骤：
+
+1. 启动中间件：
+
+   ```bash
+   cp deploy/.env.example deploy/.env
+   make up      # docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d
+   make ps      # mysql / redis / qdrant / minio 均为 healthy
+   ```
+
+2. 启动后端（P0 完成后可用，环境变量模板见 `backend/configs/.env.example`）：
+
+   ```bash
+   make migrate
+   make run-backend        # 默认监听 :8080
+   curl http://localhost:8080/healthz
+   curl http://localhost:8080/readyz
+   ```
+
+3. 启动 Web（P0 完成后可用）：
+
+   ```bash
+   cd web && pnpm install && pnpm dev
+   ```
 
 ## 开发阶段
 

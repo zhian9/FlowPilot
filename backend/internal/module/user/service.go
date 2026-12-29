@@ -30,6 +30,7 @@ type Repository interface {
 	FindByUsername(ctx context.Context, username string) (*User, error)
 	FindByID(ctx context.Context, id int64) (*User, error)
 	UpdateProfile(ctx context.Context, u *User) error
+	NicknamesByIDs(ctx context.Context, ids []int64) (map[int64]string, error)
 }
 
 // Service implements user and authentication business rules.
@@ -205,6 +206,12 @@ func (s *Service) UpdateMe(ctx context.Context, userID int64, req UpdateMeReques
 		}
 	}
 	return toUserDTO(u), nil
+}
+
+// NicknamesByIDs returns user ID -> nickname for the published workflow
+// listings and other cross-module display needs.
+func (s *Service) NicknamesByIDs(ctx context.Context, ids []int64) (map[int64]string, error) {
+	return s.repo.NicknamesByIDs(ctx, ids)
 }
 
 // AuthUser is the authenticated identity attached to a request by the auth

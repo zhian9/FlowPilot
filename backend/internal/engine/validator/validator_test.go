@@ -175,9 +175,9 @@ func TestValidComplexWorkflow(t *testing.T) {
 		llmNode("llm_1", 1, "资料：{{ kb_1.context }}\n问题：{{ start_1.question }}"),
 		condNode("cond_1", expr),
 		httpNode("http_1", "https://api.example.com/orders/{{ start_1.question }}"),
-		endNode("end_true", "{{ start_1.question }}"),
+		endNode("end_true", "{{ http_1.body.message }}"),
 		llmNode("llm_2", 1, "{{ start_1.question }}"),
-		endNode("end_false", "{{ start_1.question }}"),
+		endNode("end_false", "{{ llm_2.text }}"),
 	}
 	edges := []any{
 		edge("e1", "start_1", "out", "kb_1"),
@@ -602,31 +602,77 @@ func TestValidationGraphCodes(t *testing.T) {
 	})
 }
 
-func TestValidationEndConditionAncestorRule(t *testing.T) {
+func TestValidationEndDominanceRule(t *testing.T) {
 	t.Parallel()
 	expr := groupExpr("and", leafExpr("is_empty", "{{ start_1.question }}", nil))
-	nodes := []any{
-		startNode("start_1"),
-		condNode("cond_1", expr),
-		httpNode("http_1", "https://example.com/a"),
-		llmNode("llm_1", 1, "{{ start_1.question }}"),
-		endNode("end_1", "{{ http_1.body.message }}"),
-	}
-	edges := []any{
-		edge("e1", "start_1", "out", "cond_1"),
-		edge("e2", "cond_1", "true", "http_1"),
-		edge("e3", "cond_1", "false", "llm_1"),
-		edge("e4", "http_1", "out", "end_1"),
-		edge("e5", "llm_1", "out", "end_1"),
-	}
-	errs := validateNodes(t, nodes, edges, ValidateContext{ChatModelConfigIDs: map[int64]struct{}{1: {}}})
-	e := findCodeFor(errs, definition.CodeNonAncestorRef, "end_1")
-	if e == nil {
-		t.Fatalf("errs = %+v, want NON_ANCESTOR_REF on end_1", errs)
-	}
-	if !strings.Contains(e.Message, "condition") {
-		t.Errorf("message = %q, want mention of condition ancestor", e.Message)
-	}
+
+	t.Run("branch end may reference nodes dominating it", func(t *testing.T) {
+		nodes := []any{
+			startNode("start_1"),
+			condNode("cond_1", expr),
+			httpNode("http_1", "https://example.com/a"),
+			llmNode("llm_1", 1, "{{ start_1.question }}"),
+			endNode("end_true", "{{ http_1.body.message }}"),
+			endNode("end_false", "{{ llm_1.text }}"),
+		}
+		edges := []any{
+			edge("e1", "start_1", "out", "cond_1"),
+			edge("e2", "cond_1", "true", "http_1"),
+			edge("e3", "cond_1", "false", "llm_1"),
+			edge("e4", "http_1", "out", "end_true"),
+			edge("e5", "llm_1", "out", "end_false"),
+		}
+		errs := validateNodes(t, nodes, edges, ValidateContext{ChatModelConfigIDs: map[int64]struct{}{1: {}}})
+		if len(errs) != 0 {
+			t.Errorf("errs = %+v, want none", errs)
+		}
+	})
+
+	t.Run("merge end cannot reference a branch node", func(t *testing.T) {
+		nodes := []any{
+			startNode("start_1"),
+			condNode("cond_1", expr),
+			httpNode("http_1", "https://example.com/a"),
+			llmNode("llm_1", 1, "{{ start_1.question }}"),
+			endNode("end_1", "{{ http_1.body.message }}"),
+		}
+		edges := []any{
+			edge("e1", "start_1", "out", "cond_1"),
+			edge("e2", "cond_1", "true", "http_1"),
+			edge("e3", "cond_1", "false", "llm_1"),
+			edge("e4", "http_1", "out", "end_1"),
+			edge("e5", "llm_1", "out", "end_1"),
+		}
+		errs := validateNodes(t, nodes, edges, ValidateContext{ChatModelConfigIDs: map[int64]struct{}{1: {}}})
+		e := findCodeFor(errs, definition.CodeNonAncestorRef, "end_1")
+		if e == nil {
+			t.Fatalf("errs = %+v, want NON_ANCESTOR_REF on end_1", errs)
+		}
+		if !strings.Contains(e.Message, "支配") {
+			t.Errorf("message = %q, want mention of dominance", e.Message)
+		}
+	})
+
+	t.Run("merge end may reference start and condition", func(t *testing.T) {
+		nodes := []any{
+			startNode("start_1"),
+			condNode("cond_1", expr),
+			httpNode("http_1", "https://example.com/a"),
+			llmNode("llm_1", 1, "{{ start_1.question }}"),
+			endNode("end_1", "{{ start_1.question }}-{{ cond_1.result }}"),
+		}
+		edges := []any{
+			edge("e1", "start_1", "out", "cond_1"),
+			edge("e2", "cond_1", "true", "http_1"),
+			edge("e3", "cond_1", "false", "llm_1"),
+			edge("e4", "http_1", "out", "end_1"),
+			edge("e5", "llm_1", "out", "end_1"),
+		}
+		errs := validateNodes(t, nodes, edges, ValidateContext{ChatModelConfigIDs: map[int64]struct{}{1: {}}})
+		if len(errs) != 0 {
+			t.Errorf("errs = %+v, want none", errs)
+		}
+	})
 }
 
 func TestValidationTemplateAndReferenceCodes(t *testing.T) {

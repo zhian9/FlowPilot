@@ -173,6 +173,130 @@ func (r *Repo) VersionNumbers(ctx context.Context, ids []int64) (map[int64]int, 
 	return out, nil
 }
 
+// FindByIDAny returns a live workflow by ID regardless of owner.
+func (r *Repo) FindByIDAny(ctx context.Context, id int64) (*Workflow, error) {
+	var wf Workflow
+	err := r.db.WithContext(ctx).Where("id = ?", id).First(&wf).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find workflow: %w", err)
+	}
+	return &wf, nil
+}
+
+// FindVersionByID returns a version row by its primary key.
+func (r *Repo) FindVersionByID(ctx context.Context, id int64) (*WorkflowVersion, error) {
+	var v WorkflowVersion
+	err := r.db.WithContext(ctx).Where("id = ?", id).First(&v).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find workflow version by id: %w", err)
+	}
+	return &v, nil
+}
+
+// OwnedWorkflowIDs returns all workflow IDs owned by userID, including
+// soft-deleted workflows (run visibility still depends on ownership).
+func (r *Repo) OwnedWorkflowIDs(ctx context.Context, userID int64) ([]int64, error) {
+	var ids []int64
+	if err := r.db.WithContext(ctx).Unscoped().Model(&Workflow{}).
+		Where("user_id = ?", userID).
+		Pluck("id", &ids).Error; err != nil {
+		return nil, fmt.Errorf("list owned workflow ids: %w", err)
+	}
+	return ids, nil
+}
+
+// IsOwnerIncludingDeleted reports whether userID owns workflowID (soft
+// deleted workflows included).
+func (r *Repo) IsOwnerIncludingDeleted(ctx context.Context, userID, workflowID int64) (bool, error) {
+	var count int64
+	if err := r.db.WithContext(ctx).Unscoped().Model(&Workflow{}).
+		Where("id = ? AND user_id = ?", workflowID, userID).
+		Count(&count).Error; err != nil {
+		return false, fmt.Errorf("check workflow owner: %w", err)
+	}
+	return count > 0, nil
+}
+
+// NamesIncludingDeleted maps workflow IDs to their current names, including
+// soft-deleted workflows (used for run lists / details).
+func (r *Repo) NamesIncludingDeleted(ctx context.Context, ids []int64) (map[int64]string, error) {
+	out := make(map[int64]string, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var rows []Workflow
+	if err := r.db.WithContext(ctx).Unscoped().Model(&Workflow{}).
+		Select("id", "name").
+		Where("id IN ?", ids).
+		Find(&rows).Error; err != nil {
+		return nil, fmt.Errorf("load workflow names: %w", err)
+	}
+	for i := range rows {
+		out[rows[i].ID] = rows[i].Name
+	}
+	return out, nil
+}
+
+// PublishedRow is a published workflow joined with its current version.
+type PublishedRow struct {
+	Workflow
+	PublishedVersion    int       `gorm:"column:published_version"`
+	PublishedAt         time.Time `gorm:"column:published_at"`
+	PublishedDefinition JSONBlob  `gorm:"column:published_definition"`
+}
+
+func (r *Repo) publishedQuery(ctx context.Context, keyword string) *gorm.DB {
+	q := r.db.WithContext(ctx).Table("workflows").
+		Joins("JOIN workflow_versions ON workflow_versions.id = workflows.published_version_id").
+		Where("workflows.status = ? AND workflows.deleted_at IS NULL", StatusPublished)
+	if keyword != "" {
+		q = q.Where("(INSTR(workflows.name, ?) > 0 OR INSTR(workflows.description, ?) > 0)", keyword, keyword)
+	}
+	return q
+}
+
+// ListPublished returns published workflows ordered by publish time desc.
+func (r *Repo) ListPublished(ctx context.Context, keyword string, page, pageSize int) ([]PublishedRow, int64, error) {
+	var total int64
+	if err := r.publishedQuery(ctx, keyword).Count(&total).Error; err != nil {
+		return nil, 0, fmt.Errorf("count published workflows: %w", err)
+	}
+	offset := (page - 1) * pageSize
+	var rows []PublishedRow
+	if err := r.publishedQuery(ctx, keyword).
+		Select("workflows.*, workflow_versions.version AS published_version, workflow_versions.created_at AS published_at, workflow_versions.definition AS published_definition").
+		Order("workflow_versions.created_at DESC, workflows.id DESC").
+		Offset(offset).
+		Limit(pageSize).
+		Scan(&rows).Error; err != nil {
+		return nil, 0, fmt.Errorf("list published workflows: %w", err)
+	}
+	return rows, total, nil
+}
+
+// GetPublished returns one published workflow with its current version.
+func (r *Repo) GetPublished(ctx context.Context, id int64) (*PublishedRow, error) {
+	var row PublishedRow
+	res := r.publishedQuery(ctx, "").
+		Where("workflows.id = ?", id).
+		Select("workflows.*, workflow_versions.version AS published_version, workflow_versions.created_at AS published_at, workflow_versions.definition AS published_definition").
+		Limit(1).
+		Scan(&row)
+	if res.Error != nil {
+		return nil, fmt.Errorf("get published workflow: %w", res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return nil, ErrNotFound
+	}
+	return &row, nil
+}
+
 // ListVersions returns all versions of workflowID ordered by version desc.
 func (r *Repo) ListVersions(ctx context.Context, workflowID int64) ([]WorkflowVersion, error) {
 	var rows []WorkflowVersion

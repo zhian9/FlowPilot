@@ -218,6 +218,71 @@ func TestOutgoingHandles(t *testing.T) {
 	}
 }
 
+func TestDominators(t *testing.T) {
+	t.Parallel()
+	t.Run("branch workflow", func(t *testing.T) {
+		t.Parallel()
+		g := Build(buildDef())
+		dom := g.Dominators("start_1")
+		// Path to b: start_1 -> a -> cond -> b; all of these dominate b.
+		for _, want := range []string{"start_1", "a", "cond", "b"} {
+			if !IsDominator(dom, "b", want) {
+				t.Errorf("dom(b) missing %s: %v", want, dom["b"])
+			}
+		}
+		for _, unexpected := range []string{"c", "end_true", "orphan"} {
+			if IsDominator(dom, "b", unexpected) {
+				t.Errorf("dom(b) unexpectedly contains %s", unexpected)
+			}
+		}
+		// end_true has a single incoming path via b.
+		if !IsDominator(dom, "end_true", "b") {
+			t.Errorf("dom(end_true) = %v, want b", dom["end_true"])
+		}
+		if IsDominator(dom, "end_true", "http_1_placeholder") {
+			t.Error("unknown candidate should not dominate")
+		}
+		if !IsDominator(dom, "end_true", "b") || IsDominator(dom, "end_true", "c") {
+			t.Errorf("dom(end_true) = %v", dom["end_true"])
+		}
+		if IsDominator(dom, "orphan", "start_1") {
+			t.Error("unreachable node should have no dominator set")
+		}
+	})
+
+	t.Run("diamond", func(t *testing.T) {
+		t.Parallel()
+		def := &definition.Definition{
+			Nodes: []definition.Node{
+				{ID: "s", Type: definition.NodeTypeStart},
+				{ID: "a", Type: definition.NodeTypeLLM},
+				{ID: "b", Type: definition.NodeTypeLLM},
+				{ID: "m", Type: definition.NodeTypeLLM},
+			},
+			Edges: []definition.Edge{
+				{ID: "e1", Source: "s", Target: "a"},
+				{ID: "e2", Source: "s", Target: "b"},
+				{ID: "e3", Source: "a", Target: "m"},
+				{ID: "e4", Source: "b", Target: "m"},
+			},
+		}
+		dom := Build(def).Dominators("s")
+		if !IsDominator(dom, "m", "s") || !IsDominator(dom, "m", "m") {
+			t.Errorf("dom(m) = %v, want s and m", dom["m"])
+		}
+		if IsDominator(dom, "m", "a") || IsDominator(dom, "m", "b") {
+			t.Errorf("dom(m) = %v, should not contain a or b", dom["m"])
+		}
+	})
+
+	t.Run("missing root", func(t *testing.T) {
+		t.Parallel()
+		if dom := Build(buildDef()).Dominators("missing"); dom != nil {
+			t.Errorf("Dominators(missing) = %v, want nil", dom)
+		}
+	})
+}
+
 func TestBuildIgnoresDanglingEdges(t *testing.T) {
 	t.Parallel()
 	def := &definition.Definition{

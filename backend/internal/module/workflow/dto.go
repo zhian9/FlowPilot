@@ -118,3 +118,23 @@ type VersionDetailDTO struct {
 	VersionSummaryDTO
 	Definition json.RawMessage `json:"definition"`
 }
+
+// PublishedWorkflowDTO is the API representation of a published workflow
+// (OpenAPI PublishedWorkflow). It only exposes inputs, never definitions.
+type PublishedWorkflowDTO struct {
+	ID               int64           `json:"id"`
+	Name             string          `json:"name"`
+	Description      string          `json:"description"`
+	OwnerNickname    string          `json:"ownerNickname"`
+	PublishedVersion int             `json:"publishedVersion"`
+	PublishedAt      string          `json:"publishedAt"`
+	Inputs           []StartInputDTO `json:"inputs"`
+}
+
+// PublishedWorkflowPageDTO is the paginated published workflow list.
+type PublishedWorkflowPageDTO struct {
+	Items    []PublishedWorkflowDTO `json:"items"`
+	Total    int64                  `json:"total"`
+	Page     int                    `json:"page"`
+	PageSize int                    `json:"pageSize"`
+}

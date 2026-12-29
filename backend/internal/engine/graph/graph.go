@@ -241,6 +241,103 @@ func (g *Graph) IsAncestor(ancestor, nodeID string) bool {
 	return g.Ancestors(nodeID)[ancestor]
 }
 
+// Dominators computes the dominator sets for every node reachable from root:
+// dom(root) = {root}; for every other reachable node n,
+// dom(n) = {n} ∪ (intersection of dom(p) for all predecessors p of n).
+// The result maps node ID -> set of dominating node IDs. Nodes not reachable
+// from root are absent. It returns nil when root does not exist.
+func (g *Graph) Dominators(root string) map[string]map[string]bool {
+	if _, ok := g.Nodes[root]; !ok {
+		return nil
+	}
+	reach := g.Reachable(root)
+	all := make(map[string]struct{}, len(reach))
+	for id := range reach {
+		all[id] = struct{}{}
+	}
+
+	dom := make(map[string]map[string]bool, len(reach))
+	for id := range reach {
+		if id == root {
+			dom[id] = map[string]bool{root: true}
+			continue
+		}
+		set := make(map[string]bool, len(all))
+		for candidate := range all {
+			set[candidate] = true
+		}
+		dom[id] = set
+	}
+
+	ids := make([]string, 0, len(reach))
+	for id := range reach {
+		if id != root {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+
+	for {
+		changed := false
+		for _, id := range ids {
+			next := map[string]bool{id: true}
+			preds := g.sortedNeighbors(g.In[id], false)
+			hasPred := false
+			var intersection map[string]bool
+			for _, p := range preds {
+				pDom, ok := dom[p]
+				if !ok {
+					continue
+				}
+				if !hasPred {
+					intersection = make(map[string]bool, len(pDom))
+					for k := range pDom {
+						intersection[k] = true
+					}
+					hasPred = true
+				} else {
+					for k := range intersection {
+						if !pDom[k] {
+							delete(intersection, k)
+						}
+					}
+				}
+			}
+			if hasPred {
+				for k := range intersection {
+					next[k] = true
+				}
+			}
+			if len(next) != len(dom[id]) {
+				changed = true
+				dom[id] = next
+				continue
+			}
+			for k := range next {
+				if !dom[id][k] {
+					changed = true
+					dom[id] = next
+					break
+				}
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+	return dom
+}
+
+// IsDominator reports whether candidate dominates nodeID using the dominator
+// sets returned by Dominators.
+func IsDominator(dom map[string]map[string]bool, nodeID, candidate string) bool {
+	set, ok := dom[nodeID]
+	if !ok {
+		return false
+	}
+	return set[candidate]
+}
+
 // HasConditionAncestor reports whether any strict ancestor of nodeID is a
 // condition node.
 func (g *Graph) HasConditionAncestor(nodeID string) bool {

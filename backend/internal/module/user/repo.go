@@ -62,6 +62,28 @@ func (r *Repo) FindByID(ctx context.Context, id int64) (*User, error) {
 	return &u, nil
 }
 
+// NicknamesByIDs returns a map of user ID to nickname for the given IDs.
+func (r *Repo) NicknamesByIDs(ctx context.Context, ids []int64) (map[int64]string, error) {
+	out := make(map[int64]string, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var rows []struct {
+		ID       int64
+		Nickname string
+	}
+	if err := r.db.WithContext(ctx).Model(&User{}).
+		Select("id", "nickname").
+		Where("id IN ?", ids).
+		Find(&rows).Error; err != nil {
+		return nil, fmt.Errorf("load user nicknames: %w", err)
+	}
+	for _, row := range rows {
+		out[row.ID] = row.Nickname
+	}
+	return out, nil
+}
+
 // UpdateProfile persists mutable profile fields of u.
 func (r *Repo) UpdateProfile(ctx context.Context, u *User) error {
 	if err := r.db.WithContext(ctx).Save(u).Error; err != nil {

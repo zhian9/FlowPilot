@@ -163,6 +163,129 @@ func (r *fakeWorkflowRepo) Delete(_ context.Context, userID, id int64, now time.
 	return nil
 }
 
+func (r *fakeWorkflowRepo) FindByIDAny(_ context.Context, id int64) (*Workflow, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	wf, ok := r.wfs[id]
+	if !ok || r.deleted[id] {
+		return nil, ErrNotFound
+	}
+	return cloneWF(wf), nil
+}
+
+func (r *fakeWorkflowRepo) FindVersionByID(_ context.Context, id int64) (*WorkflowVersion, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, list := range r.versions {
+		for _, v := range list {
+			if v.ID == id {
+				return cloneVersion(v), nil
+			}
+		}
+	}
+	return nil, ErrNotFound
+}
+
+func (r *fakeWorkflowRepo) OwnedWorkflowIDs(_ context.Context, userID int64) ([]int64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var ids []int64
+	for id, wf := range r.wfs {
+		if wf.UserID == userID {
+			ids = append(ids, id)
+		}
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids, nil
+}
+
+func (r *fakeWorkflowRepo) IsOwnerIncludingDeleted(_ context.Context, userID, workflowID int64) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	wf, ok := r.wfs[workflowID]
+	return ok && wf.UserID == userID, nil
+}
+
+func (r *fakeWorkflowRepo) NamesIncludingDeleted(_ context.Context, ids []int64) (map[int64]string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make(map[int64]string, len(ids))
+	for _, id := range ids {
+		if wf, ok := r.wfs[id]; ok {
+			out[id] = wf.Name
+		}
+	}
+	return out, nil
+}
+
+func (r *fakeWorkflowRepo) publishedRowsLocked() []PublishedRow {
+	var rows []PublishedRow
+	for id, wf := range r.wfs {
+		if r.deleted[id] || wf.Status != StatusPublished || wf.PublishedVersionID == nil {
+			continue
+		}
+		var version *WorkflowVersion
+		for _, v := range r.versions[id] {
+			if v.ID == *wf.PublishedVersionID {
+				version = v
+				break
+			}
+		}
+		if version == nil {
+			continue
+		}
+		rows = append(rows, PublishedRow{
+			Workflow:            *cloneWF(wf),
+			PublishedVersion:    version.Version,
+			PublishedAt:         version.CreatedAt,
+			PublishedDefinition: append(JSONBlob(nil), version.Definition...),
+		})
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if !rows[i].PublishedAt.Equal(rows[j].PublishedAt) {
+			return rows[i].PublishedAt.After(rows[j].PublishedAt)
+		}
+		return rows[i].ID > rows[j].ID
+	})
+	return rows
+}
+
+func (r *fakeWorkflowRepo) ListPublished(_ context.Context, keyword string, page, pageSize int) ([]PublishedRow, int64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	all := r.publishedRowsLocked()
+	matched := make([]PublishedRow, 0, len(all))
+	kw := strings.ToLower(keyword)
+	for _, row := range all {
+		if kw != "" && !strings.Contains(strings.ToLower(row.Name), kw) && !strings.Contains(strings.ToLower(row.Description), kw) {
+			continue
+		}
+		matched = append(matched, row)
+	}
+	total := int64(len(matched))
+	offset := (page - 1) * pageSize
+	if offset > len(matched) {
+		offset = len(matched)
+	}
+	end := offset + pageSize
+	if end > len(matched) {
+		end = len(matched)
+	}
+	return matched[offset:end], total, nil
+}
+
+func (r *fakeWorkflowRepo) GetPublished(_ context.Context, id int64) (*PublishedRow, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, row := range r.publishedRowsLocked() {
+		if row.ID == id {
+			cp := row
+			return &cp, nil
+		}
+	}
+	return nil, ErrNotFound
+}
+
 func (r *fakeWorkflowRepo) VersionNumbers(_ context.Context, ids []int64) (map[int64]int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -283,7 +406,7 @@ func newWorkflowFixture(t *testing.T) *workflowFixture {
 		kb:     &fakeKBProvider{ids: map[int64]struct{}{2: {}}},
 		now:    time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC),
 	}
-	f.svc = NewService(f.repo, f.models, f.kb)
+	f.svc = NewService(f.repo, f.models, f.kb, nil)
 	f.svc.now = func() time.Time { return f.now }
 	return f
 }

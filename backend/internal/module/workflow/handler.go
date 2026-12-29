@@ -37,6 +37,41 @@ func (h *Handler) RegisterRoutes(api *gin.RouterGroup, auth gin.HandlerFunc) {
 	g.GET("/:id/versions", h.listVersions)
 	g.GET("/:id/versions/:version", h.getVersion)
 	g.POST("/:id/duplicate", h.duplicate)
+
+	pub := api.Group("/published-workflows", auth)
+	pub.GET("", h.listPublished)
+	pub.GET("/:id", h.getPublished)
+}
+
+func (h *Handler) listPublished(c *gin.Context) {
+	page, ok := intQuery(c, "page", 1)
+	if !ok {
+		return
+	}
+	pageSize, ok := intQuery(c, "pageSize", defaultPageSize)
+	if !ok {
+		return
+	}
+	result, err := h.svc.ListPublished(c.Request.Context(), c.Query("keyword"), page, pageSize)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.OK(c, result)
+}
+
+func (h *Handler) getPublished(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		response.Fail(c, response.NotFound("已发布工作流不存在"))
+		return
+	}
+	dto, err := h.svc.GetPublished(c.Request.Context(), id)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.OK(c, dto)
 }
 
 func (h *Handler) list(c *gin.Context) {

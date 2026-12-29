@@ -97,6 +97,18 @@ func (r *fakeUserRepo) UpdateProfile(_ context.Context, u *User) error {
 	return nil
 }
 
+func (r *fakeUserRepo) NicknamesByIDs(_ context.Context, ids []int64) (map[int64]string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make(map[int64]string, len(ids))
+	for _, id := range ids {
+		if u, ok := r.users[id]; ok {
+			out[id] = u.Nickname
+		}
+	}
+	return out, nil
+}
+
 func (r *fakeUserRepo) setStatus(id int64, status int8) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

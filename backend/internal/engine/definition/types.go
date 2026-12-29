@@ -42,6 +42,13 @@ type Definition struct {
 	Edges         []Edge `json:"edges"`
 }
 
+// ValidateContext carries the resource IDs owned by the current user for
+// validation (and the Executor.Validate hook).
+type ValidateContext struct {
+	ChatModelConfigIDs map[int64]struct{}
+	KnowledgeBaseIDs   map[int64]struct{}
+}
+
 // Node is a parsed node with its type-specific configuration.
 type Node struct {
 	ID        string     `json:"id"`

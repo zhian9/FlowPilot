@@ -16,6 +16,9 @@ import (
 	"github.com/joho/godotenv"
 
 	"github.com/flowpilot/flowpilot/backend/internal/config"
+	"github.com/flowpilot/flowpilot/backend/internal/engine"
+	"github.com/flowpilot/flowpilot/backend/internal/engine/nodes"
+	"github.com/flowpilot/flowpilot/backend/internal/module/execution"
 	"github.com/flowpilot/flowpilot/backend/internal/module/modelconfig"
 	"github.com/flowpilot/flowpilot/backend/internal/module/user"
 	"github.com/flowpilot/flowpilot/backend/internal/module/workflow"
@@ -27,11 +30,13 @@ import (
 	"github.com/flowpilot/flowpilot/backend/internal/platform/qdrant"
 	"github.com/flowpilot/flowpilot/backend/internal/platform/redis"
 	"github.com/flowpilot/flowpilot/backend/internal/server"
+	"github.com/flowpilot/flowpilot/backend/internal/worker"
 )
 
 const (
-	startupTimeout  = 15 * time.Second
-	shutdownTimeout = 5 * time.Second
+	startupTimeout        = 15 * time.Second
+	shutdownTimeout       = 5 * time.Second
+	workerShutdownTimeout = 30 * time.Second
 )
 
 func main() {
@@ -113,8 +118,29 @@ func run() error {
 	modelConfigHandler := modelconfig.NewHandler(modelConfigSvc)
 
 	workflowRepo := workflow.NewRepo(db)
-	workflowSvc := workflow.NewService(workflowRepo, modelConfigSvc, nil)
+	workflowSvc := workflow.NewService(workflowRepo, modelConfigSvc, nil, userSvc)
 	workflowHandler := workflow.NewHandler(workflowSvc)
+
+	registry := engine.NewRegistry()
+	registry.MustRegister(nodes.NewStart())
+	registry.MustRegister(nodes.NewEnd())
+	registry.MustRegister(nodes.NewCondition())
+	registry.MustRegister(nodes.NewHTTP(cfg.HTTPNodeAllowPrivate))
+
+	executionRepo := execution.NewRepo(db)
+	eventBus := execution.NewEventBus(rdb, log)
+	queue := execution.NewRedisQueue(rdb, log)
+	executionSvc := execution.NewService(executionRepo, workflowSvc, queue, execution.Limits{
+		MaxConcurrentRuns: cfg.RateLimit.MaxConcurrentRuns,
+		DailyRuns:         cfg.RateLimit.DailyRuns,
+	})
+	executionHandler := execution.NewHandler(executionSvc, rdb)
+
+	runWorker := worker.New(worker.Config{
+		Workers:        cfg.Engine.Workers,
+		RunParallelism: cfg.Engine.RunParallelism,
+		RunTimeout:     cfg.Engine.RunTimeout,
+	}, executionRepo, rdb, registry, eventBus, log)
 
 	router := server.NewRouter(server.Deps{
 		Logger:             log,
@@ -129,8 +155,22 @@ func run() error {
 			userHandler.RegisterRoutes(api)
 			modelConfigHandler.RegisterRoutes(api, userHandler.AuthMiddleware())
 			workflowHandler.RegisterRoutes(api, userHandler.AuthMiddleware())
+			executionHandler.RegisterRoutes(api, userHandler.AuthMiddleware())
 		},
 	})
+
+	workerCtx, workerCancel := context.WithCancel(context.Background())
+	defer workerCancel()
+	if err := runWorker.Start(workerCtx); err != nil {
+		return fmt.Errorf("start run worker: %w", err)
+	}
+	defer func() {
+		stopWorkerCtx, cancel := context.WithTimeout(context.Background(), workerShutdownTimeout)
+		defer cancel()
+		if err := runWorker.Stop(stopWorkerCtx); err != nil {
+			log.Warn("run worker shutdown", "err", err)
+		}
+	}()
 
 	httpServer := &http.Server{
 		Addr:              cfg.HTTPAddr,

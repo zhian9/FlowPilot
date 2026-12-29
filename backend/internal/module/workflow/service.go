@@ -37,6 +37,13 @@ type Repository interface {
 	ListVersions(ctx context.Context, workflowID int64) ([]WorkflowVersion, error)
 	FindVersion(ctx context.Context, workflowID int64, version int) (*WorkflowVersion, error)
 	Publish(ctx context.Context, workflowID, userID int64, def JSONBlob, changelog string, now time.Time) (int, int64, time.Time, error)
+	FindByIDAny(ctx context.Context, id int64) (*Workflow, error)
+	FindVersionByID(ctx context.Context, id int64) (*WorkflowVersion, error)
+	OwnedWorkflowIDs(ctx context.Context, userID int64) ([]int64, error)
+	IsOwnerIncludingDeleted(ctx context.Context, userID, workflowID int64) (bool, error)
+	NamesIncludingDeleted(ctx context.Context, ids []int64) (map[int64]string, error)
+	ListPublished(ctx context.Context, keyword string, page, pageSize int) ([]PublishedRow, int64, error)
+	GetPublished(ctx context.Context, id int64) (*PublishedRow, error)
 }
 
 // ModelConfigProvider resolves the user's chat model config IDs for
@@ -51,17 +58,156 @@ type KnowledgeBaseProvider interface {
 	KnowledgeBaseIDs(ctx context.Context, userID int64) (map[int64]struct{}, error)
 }
 
+// UserDirectory resolves user nicknames for published workflow listings.
+type UserDirectory interface {
+	NicknamesByIDs(ctx context.Context, ids []int64) (map[int64]string, error)
+}
+
 // Service implements workflow business rules.
 type Service struct {
 	repo      Repository
 	models    ModelConfigProvider
 	knowledge KnowledgeBaseProvider
+	users     UserDirectory
 	now       func() time.Time
 }
 
 // NewService creates a Service.
-func NewService(repo Repository, models ModelConfigProvider, knowledge KnowledgeBaseProvider) *Service {
-	return &Service{repo: repo, models: models, knowledge: knowledge, now: time.Now}
+func NewService(repo Repository, models ModelConfigProvider, knowledge KnowledgeBaseProvider, users UserDirectory) *Service {
+	return &Service{repo: repo, models: models, knowledge: knowledge, users: users, now: time.Now}
+}
+
+// RunSource is the workflow data needed to create or execute a run.
+type RunSource struct {
+	WorkflowID             int64
+	OwnerID                int64
+	Name                   string
+	Status                 string
+	DraftDefinition        []byte
+	PublishedVersionID     *int64
+	PublishedVersionNumber *int
+	PublishedDefinition    []byte
+}
+
+// RunSource returns the current state of a live workflow for run creation.
+func (s *Service) RunSource(ctx context.Context, workflowID int64) (*RunSource, error) {
+	wf, err := s.repo.FindByIDAny(ctx, workflowID)
+	if err != nil {
+		return nil, mapRepoErr(err, "工作流不存在")
+	}
+	src := &RunSource{
+		WorkflowID:      wf.ID,
+		OwnerID:         wf.UserID,
+		Name:            wf.Name,
+		Status:          wf.Status,
+		DraftDefinition: append([]byte(nil), wf.DraftDefinition...),
+	}
+	if wf.PublishedVersionID != nil {
+		version, verr := s.repo.FindVersionByID(ctx, *wf.PublishedVersionID)
+		if verr != nil && !errors.Is(verr, ErrNotFound) {
+			return nil, verr
+		}
+		if verr == nil {
+			id := *wf.PublishedVersionID
+			num := version.Version
+			src.PublishedVersionID = &id
+			src.PublishedVersionNumber = &num
+			src.PublishedDefinition = append([]byte(nil), version.Definition...)
+		}
+	}
+	return src, nil
+}
+
+// ValidateForRun runs the full definition validation with the user's
+// resources (used when creating debug runs).
+func (s *Service) ValidateForRun(ctx context.Context, userID int64, defBytes []byte) ([]definition.ValidationError, error) {
+	vctx, err := s.validateContext(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	_, errs := validator.ValidateJSON(defBytes, vctx)
+	return errs, nil
+}
+
+// OwnedWorkflowIDs returns all workflow IDs owned by userID (soft-deleted
+// workflows included) for run visibility checks.
+func (s *Service) OwnedWorkflowIDs(ctx context.Context, userID int64) ([]int64, error) {
+	return s.repo.OwnedWorkflowIDs(ctx, userID)
+}
+
+// IsWorkflowOwner reports whether userID owns workflowID (soft-deleted
+// workflows included).
+func (s *Service) IsWorkflowOwner(ctx context.Context, userID, workflowID int64) (bool, error) {
+	return s.repo.IsOwnerIncludingDeleted(ctx, userID, workflowID)
+}
+
+// WorkflowNames maps workflow IDs to their current names, including
+// soft-deleted workflows.
+func (s *Service) WorkflowNames(ctx context.Context, ids []int64) (map[int64]string, error) {
+	return s.repo.NamesIncludingDeleted(ctx, ids)
+}
+
+// ListPublished returns published workflows across all users ordered by
+// publish time desc.
+func (s *Service) ListPublished(ctx context.Context, keyword string, page, pageSize int) (PublishedWorkflowPageDTO, error) {
+	if utf8.RuneCountInString(keyword) > maxKeywordRunes {
+		return PublishedWorkflowPageDTO{}, response.BadRequest("keyword 长度不能超过 100 个字符")
+	}
+	if page < 1 {
+		return PublishedWorkflowPageDTO{}, response.BadRequest("page 必须大于等于 1")
+	}
+	if pageSize < minPageSize || pageSize > maxPageSize {
+		return PublishedWorkflowPageDTO{}, response.BadRequest("pageSize 取值范围为 1～100")
+	}
+	rows, total, err := s.repo.ListPublished(ctx, keyword, page, pageSize)
+	if err != nil {
+		return PublishedWorkflowPageDTO{}, err
+	}
+	ownerIDs := make([]int64, 0, len(rows))
+	for i := range rows {
+		ownerIDs = append(ownerIDs, rows[i].UserID)
+	}
+	nicknames, err := s.nicknames(ctx, ownerIDs)
+	if err != nil {
+		return PublishedWorkflowPageDTO{}, err
+	}
+	items := make([]PublishedWorkflowDTO, 0, len(rows))
+	for i := range rows {
+		items = append(items, publishedDTO(&rows[i], nicknames[rows[i].UserID]))
+	}
+	return PublishedWorkflowPageDTO{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
+}
+
+// GetPublished returns one published workflow detail.
+func (s *Service) GetPublished(ctx context.Context, workflowID int64) (PublishedWorkflowDTO, error) {
+	row, err := s.repo.GetPublished(ctx, workflowID)
+	if err != nil {
+		return PublishedWorkflowDTO{}, mapRepoErr(err, "已发布工作流不存在")
+	}
+	nicknames, err := s.nicknames(ctx, []int64{row.UserID})
+	if err != nil {
+		return PublishedWorkflowDTO{}, err
+	}
+	return publishedDTO(row, nicknames[row.UserID]), nil
+}
+
+func (s *Service) nicknames(ctx context.Context, ids []int64) (map[int64]string, error) {
+	if s.users == nil {
+		return map[int64]string{}, nil
+	}
+	return s.users.NicknamesByIDs(ctx, ids)
+}
+
+func publishedDTO(row *PublishedRow, ownerNickname string) PublishedWorkflowDTO {
+	return PublishedWorkflowDTO{
+		ID:               row.ID,
+		Name:             row.Name,
+		Description:      row.Description,
+		OwnerNickname:    ownerNickname,
+		PublishedVersion: row.PublishedVersion,
+		PublishedAt:      response.FormatTime(row.PublishedAt),
+		Inputs:           buildInputSchema([]byte(row.PublishedDefinition)),
+	}
 }
 
 type validationErrorData struct {

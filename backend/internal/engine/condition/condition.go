@@ -285,8 +285,16 @@ func (e *Expr) collectTemplates(out *[]TemplateField) {
 
 // Eval evaluates the expression against scope.
 func (e *Expr) Eval(scope map[string]any) (bool, error) {
+	_, ok, err := e.EvalTree(scope)
+	return ok, err
+}
+
+// EvalTree evaluates the expression and also returns the evaluated tree with
+// each condition leaf's left/right replaced by their resolved values. This
+// tree is what condition node_runs.input.expression records.
+func (e *Expr) EvalTree(scope map[string]any) (map[string]any, bool, error) {
 	if e == nil {
-		return false, errors.New("condition expression is nil")
+		return nil, false, errors.New("condition expression is nil")
 	}
 	switch e.Type {
 	case TypeGroup:
@@ -294,59 +302,67 @@ func (e *Expr) Eval(scope map[string]any) (bool, error) {
 	case TypeCondition:
 		return e.evalLeaf(scope)
 	default:
-		return false, fmt.Errorf("unknown expression node type %q", e.Type)
+		return nil, false, fmt.Errorf("unknown expression node type %q", e.Type)
 	}
 }
 
-func (e *Expr) evalGroup(scope map[string]any) (bool, error) {
+func (e *Expr) evalGroup(scope map[string]any) (map[string]any, bool, error) {
 	switch e.Logic {
-	case LogicAnd:
-		for _, child := range e.Children {
-			ok, err := child.Eval(scope)
-			if err != nil {
-				return false, err
-			}
-			if !ok {
-				return false, nil
-			}
-		}
-		return true, nil
-	case LogicOr:
-		for _, child := range e.Children {
-			ok, err := child.Eval(scope)
-			if err != nil {
-				return false, err
-			}
-			if ok {
-				return true, nil
-			}
-		}
-		return false, nil
+	case LogicAnd, LogicOr:
 	default:
-		return false, fmt.Errorf("unknown group logic %q", e.Logic)
+		return nil, false, fmt.Errorf("unknown group logic %q", e.Logic)
 	}
+	children := make([]any, 0, len(e.Children))
+	result := e.Logic == LogicAnd
+	for _, child := range e.Children {
+		tree, ok, err := child.EvalTree(scope)
+		if err != nil {
+			return nil, false, err
+		}
+		children = append(children, tree)
+		if e.Logic == LogicAnd {
+			result = result && ok
+		} else {
+			result = result || ok
+		}
+	}
+	return map[string]any{
+		"type":       TypeGroup,
+		"logic":      e.Logic,
+		"conditions": children,
+	}, result, nil
 }
 
-func (e *Expr) evalLeaf(scope map[string]any) (bool, error) {
+func (e *Expr) evalLeaf(scope map[string]any) (map[string]any, bool, error) {
 	left, err := evalTemplate(e.Left, scope)
 	if err != nil {
-		return false, fmt.Errorf("condition left at %s: %w", e.Path, err)
+		return nil, false, fmt.Errorf("condition left at %s: %w", e.Path, err)
 	}
 	needsRight, known := operatorNeedsRight(e.Operator)
 	if !known {
-		return false, fmt.Errorf("unsupported operator %q", e.Operator)
+		return nil, false, fmt.Errorf("unsupported operator %q", e.Operator)
 	}
 	var right any
+	tree := map[string]any{
+		"type":     TypeCondition,
+		"operator": e.Operator,
+		"left":     left,
+	}
 	if needsRight {
 		if e.Right == nil {
-			return false, fmt.Errorf("operator %q requires right", e.Operator)
+			return nil, false, fmt.Errorf("operator %q requires right", e.Operator)
 		}
 		right, err = evalTemplate(*e.Right, scope)
 		if err != nil {
-			return false, fmt.Errorf("condition right at %s: %w", e.Path, err)
+			return nil, false, fmt.Errorf("condition right at %s: %w", e.Path, err)
 		}
+		tree["right"] = right
 	}
-	return applyOperator(e.Operator, left, right)
+	ok, err := applyOperator(e.Operator, left, right)
+	if err != nil {
+		return nil, false, err
+	}
+	return tree, ok, nil
 }
 
 func evalTemplate(s string, scope map[string]any) (any, error) {

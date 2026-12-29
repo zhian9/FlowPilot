@@ -15,14 +15,7 @@ import (
 )
 
 // ValidateContext carries resource IDs owned by the current user.
-type ValidateContext struct {
-	// ChatModelConfigIDs is the set of model_configs.id with kind=chat
-	// owned by the user.
-	ChatModelConfigIDs map[int64]struct{}
-	// KnowledgeBaseIDs is the set of knowledge_bases.id owned by the user.
-	// Empty until P4.
-	KnowledgeBaseIDs map[int64]struct{}
-}
+type ValidateContext = definition.ValidateContext
 
 // ValidateJSON parses and fully validates raw definition JSON. Parse errors
 // and semantic validation errors are returned together, capped at 100.
@@ -71,6 +64,9 @@ type validator struct {
 	allowEdge   map[int]bool
 
 	g *graph.Graph
+	// dominators maps node ID -> set of nodes dominating it, computed from the
+	// first start node (end output references must be dominated).
+	dominators map[string]map[string]bool
 }
 
 func (v *validator) add(code, nodeID, edgeID, path, message string) {
@@ -254,6 +250,12 @@ func (v *validator) validateDegrees() {
 
 func (v *validator) validateGraph() {
 	v.g = graph.Build(v.def)
+	for i := range v.def.Nodes {
+		if v.def.Nodes[i].Type == definition.NodeTypeStart && v.def.Nodes[i].ID != "" {
+			v.dominators = v.g.Dominators(v.def.Nodes[i].ID)
+			break
+		}
+	}
 
 	if cycle := v.g.FindCycle(); cycle != nil {
 		nodeID := cycle[0]
@@ -441,9 +443,9 @@ func (v *validator) validateTemplate(n *definition.Node, path, value string, isE
 				fmt.Sprintf("节点 %s 引用了非祖先节点 %s：{{ %s }}", n.ID, root, ref.Expr))
 			continue
 		}
-		if isEnd && v.g.HasConditionAncestor(root) {
+		if isEnd && !graph.IsDominator(v.dominators, n.ID, root) {
 			v.add(definition.CodeNonAncestorRef, n.ID, "", path,
-				fmt.Sprintf("end 节点引用的节点 %s 可能被跳过（存在 condition 祖先）：{{ %s }}", root, ref.Expr))
+				fmt.Sprintf("end 节点引用的节点 %s 不支配该 end（存在从 start 到该 end 的路径绕过它，运行时可能被跳过）：{{ %s }}", root, ref.Expr))
 		}
 	}
 }

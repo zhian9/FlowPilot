@@ -143,8 +143,9 @@
 
 | 问题 | 发现方式 | 处理 |
 | --- | --- | --- |
-| 单一 `end` + 严格 AND 汇合与条件分支不兼容 | workflow-engine.md编写时手动推演调度语义 | 改为多 `end`（1～10）+ `end` 为 OR 汇合 + 普通节点严格 AND；`end.outputs` 引用要求"祖先且必然执行"（无 condition 祖先） |
+| 单一 `end` + 严格 AND 汇合与条件分支不兼容 | workflow-engine.md编写时手动推演调度语义 | 改为多 `end`（1～10）+ `end` 为 OR 汇合 + 普通节点严格 AND；`end.outputs` 引用的节点必须支配该 end（从 start 到该 end 的每条路径都经过它） |
 | DeepSeek 官方无 Embedding 模型 | 技术选型核对 | `model_configs.kind=embedding` + `openai_compatible` 自定义 baseUrl/model/dimensions（R3） |
 | `EventSource` 无法携带 `Authorization` | 接口设计核对 | SSE 采用 `fetch` + `ReadableStream`；后续小程序用轮询（暂缓） |
-| 条件分支后若在 `end` 引用分支内节点，节点可能被跳过 | 同上 | 校验器"必然执行"规则，把错误提前到编辑期 |
+| 条件分支后若在 `end` 引用分支内节点，节点可能被跳过 | 同上 | 校验器 end 支配规则，把错误提前到编辑期 |
+| end 引用规则写成"无 condition 祖先"与 §9 分支示例矛盾（P2 实现时发现） | 后端 Agent 实现 validator 时对照示例发现 | 规则改为"被引用节点支配该 end"；被跳过的非支配祖先仍会被拒绝 |
 | 本机未检测到 docker | 环境检查 | 列入 P0 前置条件（R1） |

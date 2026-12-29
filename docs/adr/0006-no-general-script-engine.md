@@ -12,7 +12,7 @@
 1. 变量引用使用自定义模板语法 `{{ 节点ID.字段路径 }}`（可带数组下标），支持整串引用保留原始类型与字符串插值两种模式；保留根 `run`。
 2. 条件判断使用结构化的条件树：`group(and/or)` + 叶子 `{left, operator, right}`，运算符固定枚举（eq/neq/gt/gte/lt/lte/contains/not_contains/starts_with/ends_with/in/not_in/is_empty/is_not_empty），嵌套 ≤ 3，叶子 ≤ 20。
 3. **不引入**任何通用脚本引擎（JS/Lua/CEL/表达式库），不提供函数调用、算术、正则、JSON 解析。
-4. 校验器静态检查模板语法与变量引用（必须是祖先；`end` 节点还要求被引用节点"必然执行"）；运行时解析失败返回 `TEMPLATE_RESOLVE_ERROR`。
+4. 校验器静态检查模板语法与变量引用（必须是祖先；`end` 节点还要求被引用节点支配该 `end`）；运行时解析失败返回 `TEMPLATE_RESOLVE_ERROR`。
 5. 需要更复杂数据变换时，通过新增专用节点类型（第二版：JSON 解析/模板节点）扩展，而不是放开脚本。
 
 ## 理由

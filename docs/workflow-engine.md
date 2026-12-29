@@ -298,7 +298,7 @@
   - 否则按字符串插值：文本原样保留；引用值为 string 直接拼接，number/boolean 用十进制/`true`/`false`，null 拼为空串，object/array 序列化为紧凑 JSON 后拼接。
 - **错误规则**：路径不存在、对 null 取字段、数组下标越界均导致节点失败，错误码 `TEMPLATE_RESOLVE_ERROR`，错误信息包含节点 ID、原模板和失败路径。
 - 字符串中任何不匹配 `{{ 路径 }}` 语法的 `{{` 都视为语法错误（`TEMPLATE_SYNTAX`）；需要输出字面量 `{{` 时第一版不支持转义（提示词中请避免连续双花括号）。单个 `{` `}`（例如 JSON 示例）不受影响。
-- **作用域与依赖规则**：只能引用**祖先节点**（沿边反向可达）或 `run`；校验器对有向图做可达性判断，引用非祖先节点报 `NON_ANCESTOR_REF`。由此保证"节点被执行时，它引用的所有节点都一定已经成功执行"（因为被跳过的节点会跳过其所有后代，见第 7 节）。`end` 节点的引用还有"必然执行"要求，见 7.2。
+- **作用域与依赖规则**：只能引用**祖先节点**（沿边反向可达）或 `run`；校验器对有向图做可达性判断，引用非祖先节点报 `NON_ANCESTOR_REF`。由此保证"节点被执行时，它引用的所有节点都一定已经成功执行"（因为被跳过的节点会跳过其所有后代，见第 7 节）。`end` 节点的引用还有支配（dominance）要求，见 7.2。
 
 允许使用模板的字段：`end.outputs[].value`、`llm.systemPrompt`、`llm.userPrompt`、`condition` 表达式中的 `left`/`right`、`http.url`、`http.headers[].value`、`http.query[].value`、`http.body` 的字符串叶子、`knowledge.query`。
 
@@ -356,7 +356,9 @@
 
 - 被跳过的节点会跳过其后代，因此普通节点**只要执行，它的全部祖先都已成功执行**——这是普通节点模板"引用必然能解析"的保证。
 - 普通节点是严格 AND 汇合：把条件分支的两路汇到一个普通节点，会因一路 `skipped` 导致该节点被跳过。所以条件分支应各自流向一个 `end`，第一版不支持"部分执行"的普通节点合并结果（有意识的取舍，合并语义列为第二版扩展）。
-- 因为 `end` 是 OR 汇合，`end.outputs` 不能引用"可能被跳过"的节点。校验规则：`end.outputs` 引用的节点必须是该 `end` 的祖先，且**必然执行**（没有任何 `condition` 祖先）；等价于"只要该 `end` 执行，被引用节点一定已成功"。违反时报 `NON_ANCESTOR_REF`。
+- 因为 `end` 是 OR 汇合，`end.outputs` 不能引用"可能被跳过"的节点。校验规则：对 `end` 节点，被引用节点必须**支配**（dominate）该 `end`——从 `start` 到该 `end` 的每条路径都经过被引用节点。这等价于"只要该 `end` 执行，被引用节点一定已成功"：`end` 执行意味着存在一条从 `start` 到该 `end` 的全 `fired` 路径，该路径必然经过被引用节点，而全 `fired` 路径上的节点都已成功执行。违反时报 `NON_ANCESTOR_REF`。
+- 典型合法写法：条件分支各自的 `end` 可以引用**本分支内**的节点（它们支配该 `end`），例如 `end_true` 引用 `http_1`；分支前的节点也支配各分支的 `end`。不能引用其他分支的节点；若两个分支汇入同一个 `end`，则只能引用分支前的节点（任一分支内的节点都不支配该 `end`）。
+- 支配关系计算（校验时所有节点均从 `start` 可达）：`dom(start) = {start}`；其他节点 n：`dom(n) = {n} ∪ ⋂ dom(p)`（p 取 n 的全部前驱）。
 - 校验器要求每个条件节点的 `true`、`false` 句柄各有且仅有一条出边，且从每个节点出发都能到达某个 `end`（`CANNOT_REACH_END`）。因此无论条件取何值，至少有一个 `end` 会被执行（运行时的 `NO_EXECUTABLE_END` 仅作为防御性兜底）。
 - 运行输出：一次运行可能有多个 `end` 执行（并行分支各自到达 `end`）。运行 `output` 取**第一个成功的 `end`**——按 `end.id` 字典序最小者。顺序分支（条件二选一）下只有命中的 `end` 执行；并行分支下每个 `end` 都会执行并记录各自的 `output`，只有字典序最小者进入运行 `output`。
 
@@ -436,13 +438,13 @@
 | `UNREACHABLE_NODE` | 从 start 不可达 |
 | `CANNOT_REACH_END` | 从该节点出发无法到达任何 end |
 | `TEMPLATE_SYNTAX` | 模板语法错误（路径中 `path` 指向具体字段） |
-| `NON_ANCESTOR_REF` | 引用节点不是祖先；或 `end` 节点引用了可能被跳过的节点（该节点存在 `condition` 祖先，不保证必然执行） |
+| `NON_ANCESTOR_REF` | 引用节点不是祖先；或 `end` 节点引用了不支配该 `end` 的节点（存在一条从 `start` 到该 `end` 的路径不经过它，运行时可能被跳过） |
 | `INVALID_VARIABLE_REF` | 引用路径的根不是节点 ID 或 `run`；或引用了 `run` 不存在的字段 |
 | `MODEL_CONFIG_NOT_FOUND` | llm.config.modelConfigId 不存在 / 不属于当前用户 / kind ≠ chat |
 | `KNOWLEDGE_BASE_NOT_FOUND` | knowledge.config.knowledgeBaseId 不存在 / 不属于当前用户 |
 | `INVALID_CONDITION` | 表达式结构非法（根不是 group、嵌套过深、叶子 > 20、运算符不支持、缺 right） |
 
-校验执行顺序：结构 → 大小 → 节点（ID、类型、config）→ 边 → 图（start/end 数量、连通性、环、handle 计数）→ 模板与引用（祖先 / 必然执行）→ 资源引用（模型、知识库）。所有错误一次性返回（最多 100 条）。
+校验执行顺序：结构 → 大小 → 节点（ID、类型、config）→ 边 → 图（start/end 数量、连通性、环、handle 计数）→ 模板与引用（祖先 / end 支配）→ 资源引用（模型、知识库）。所有错误一次性返回（最多 100 条）。
 
 说明：`start.inputs` / `end.outputs` 的 `name` 与节点 ID 分属不同命名空间，互不冲突。`run`、`sys` 仅作为模板保留根，不参与 `inputs[].name` 限制（但为避免混淆，`inputs[].name` 也不能是 `run`；`sys` 允许）。
 
@@ -495,7 +497,7 @@ cond_1 --true--> http_1 → end_true
 cond_1 --false--> llm_2 → end_false
 ```
 
-- `end_true.config.outputs = [{"name":"answer","value":"{{ http_1.body.message }}"}]`（`http_1` 是 `end_true` 的祖先且必然执行）。
+- `end_true.config.outputs = [{"name":"answer","value":"{{ http_1.body.message }}"}]`（`http_1` 支配 `end_true`：从 start 到 end_true 的路径必经 http_1）。
 - `end_false.config.outputs = [{"name":"answer","value":"{{ llm_2.text }}"}]`。
 - 运行输出取最先成功的 end（顺序分支下即命中的那个），对象为 `{"answer": "..."}`。
 

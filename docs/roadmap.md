@@ -136,7 +136,7 @@ Web     Web 工程    P5 登录/    P5 编辑器     P5 调试面板/   P5 知�
 
 1. 迁移 `workflows`、`workflow_versions`。
 2. `engine/definition`：Go 结构体（Node/Edge/各类型 Config 使用强类型 + `json.RawMessage` 分发）、JSON 解析与未知字段检测（`DisallowUnknownFields` 思路）、默认值填充。
-3. `engine/validator`：实现 workflow-engine.md 第 8 节全部规则（结构 → 大小 → 节点 → 边 → 图：start/end 数量、连通性、环、handle 计数 → 模板/引用：祖先 + end 必然执行 → 资源引用）。返回结构化 `ValidationError`。
+3. `engine/validator`：实现 workflow-engine.md 第 8 节全部规则（结构 → 大小 → 节点 → 边 → 图：start/end 数量、连通性、环、handle 计数 → 模板/引用：祖先 + end 支配（dominance）→ 资源引用）。返回结构化 `ValidationError`。
 4. `engine/template`：解析与求值（整串引用保留类型、插值、错误定位、`run` 根）。
 5. `engine/condition`：表达式解析、求值、类型规则。
 6. `engine/graph`：拓扑、可达、祖先、condition 祖先标记、边状态推导（纯函数，为 P3 调度器准备）。

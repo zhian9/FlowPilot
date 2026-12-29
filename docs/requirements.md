@@ -61,7 +61,7 @@ FlowPilot 是一个基于大语言模型的智能 Agent 工作流平台。用户
 | --- | --- |
 | Agent 节点（自主 Tool Calling） | 第二版扩展（已启动：契约见 `workflow-engine.md` 4.7 与 ADR-0007）；第一版校验器曾拒绝 |
 | Human Approval 节点、审批流 | 第二版扩展 |
-| Code 节点（受限代码执行） | 第二版扩展，安全成本高 |
+| Code 节点（受限代码执行） | 第二版扩展（V2-R4 已启动：受限 JavaScript 沙箱，见 `workflow-engine.md` 4.10 与 ADR-0009） |
 | Web 端拖拽之外的协作编辑、多人实时协同 | 个人毕业设计体量不考虑 |
 | 工作流市场、评论、点赞、计费 | 与核心价值无关 |
 | 定时触发、Webhook 触发、API Key 调用 | 第一版只支持手动触发（Web） |
@@ -294,3 +294,15 @@ FlowPilot 是一个基于大语言模型的智能 Agent 工作流平台。用户
 | FR-APPROVAL-04 | M | Web「审批」页面（待审批/全部列表、通过/拒绝与意见、运行链接）；运行详情/调试/RunLivePanel 对触发者展示待审批卡片并轮询 `GET /approvals?runId=`；已处理/非触发者不显示操作 |
 | FR-APPROVAL-05 | M | 校验器支持 `human_approval` 配置/模板祖先引用/retry 拒绝；`code` 仍返回 `UNKNOWN_NODE_TYPE`；编辑器新增节点面板与配置表单；Mock 校验/模拟器保持一致 |
 | FR-APPROVAL-06 | S | 补充后端单测（校验、执行器通过/拒绝/超时/取消/恢复复用、API 权限与冲突、数据库迁移）与前端 vitest/Mock E2E |
+
+### 9.4 V2-R4：Code 节点（受限 JavaScript 沙箱）
+
+契约见 `workflow-engine.md` 4.10 与 ADR-0009。
+
+| 编号 | 优先级 | 需求 |
+| --- | --- | --- |
+| FR-CODE-01 | M | 新增 `code` 节点：`input` 模板（必填 ≤2000，求值结果作为只读全局 `input`）、`code` JavaScript 函数体（必填 ≤4000，非模板，顶层 `return`），输出 `{value}`；默认超时 5000ms，不支持 retry |
+| FR-CODE-02 | M | 沙箱使用纯 Go JS 解释器（goja），不注入宿主机能力（无网络/文件/环境/模块/定时器/动态代码），仅 ES5.1 纯计算与 JSON/Math 等内建；返回值必须 JSON 可序列化；执行受节点超时/取消中断 |
+| FR-CODE-03 | M | 语法错误/运行异常/返回值非法 → `CODE_EXECUTION_FAILED`（不可重试）；超时 → `NODE_TIMEOUT`；校验器支持 config 字段/范围、input 模板祖先引用、retry 拒绝；未定义节点类型仍 `UNKNOWN_NODE_TYPE` |
+| FR-CODE-04 | M | Web 编辑器新增 `code` 节点面板与配置表单（input 模板/变量选择器 + code 子编辑器样式/提示），调试/运行详情展示 `{value}` 输出；Mock 校验与模拟器保持一致 |
+| FR-CODE-05 | S | 补充后端单测（校验、沙箱通过/异常/语法/非 JSON 返回/超时取消/input 类型）与前端 vitest/Mock E2E |

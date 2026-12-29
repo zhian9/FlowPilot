@@ -18,9 +18,10 @@
 | 真实 LLM / Embedding 成功路径（场景 A/B 完整链路） | ✅ 已用 OpenCode Go 实测：`deepseek-v4.1-flash` + `text-embedding-3-small`(1536 维) 跑通知识库检索问答与条件分支，并发布运行成功 |
 | V2-R1：Agent 自主工具调用节点（`agent`，knowledge/http 工具） | ✅ 完成并真实验收：后端 `053b155` / `d00052e`、前端 `569fa3e`；真实 OpenCode Go 实测 knowledge 与 http 工具调用（2 轮、toolCallCount≥1）、`AGENT_MAX_ITERATIONS`、校验错误码、Web 真实后端编辑/校验/调试均通过 |
 | V2-R2：JSON 解析节点（`json_parse`） | ✅ 完成并真实验收：后端 `6552ddb`、前端 `c8bc8ca`；真实栈验证合法/非法 JSON、空串、路径缺失/类型不符、非法 path/retry/非祖先校验、发布运行，Web 真实后端编辑/校验/调试通过 |
-| V2-R3：Human Approval 节点（审批流） | 🚧 契约已定义（`workflow-engine.md` 4.9、`api/openapi.yaml` `/approvals*`、`database.md` 2.12），已派发后端/前端 Agent |
+| V2-R3：Human Approval 节点（审批流） | ✅ 完成并真实验收：后端 `5342e58`/`b85502d`、前端 `cba9ebb`；迁移 0006 实测 up/down/幂等 up，通过/拒绝/取消/超时/已发布跨用户权限/409/404 均验证，Web 审批页与运行内审批卡片真实后端 smoke 通过 |
+| V2-R4：Code 节点（受限 JavaScript 执行） | 🚧 契约已定义（`workflow-engine.md` 4.10、ADR-0009、`requirements.md` 9.4），已派发后端/前端 Agent |
 
-最近提交：`6552ddb backend: 新增 json_parse JSON 解析节点`、`c8bc8ca web: 新增 V2-R2 JSON 解析节点`、`0b1a822 docs: 验收 V2-R1 并定义 V2-R2 契约`、`d00052e backend: 实现 agent 节点执行器`、`053b155 backend: 定义与校验支持 agent 节点并新增 Tool Calling 客户端`、`569fa3e web: 新增 V2-R1 Agent 节点`。
+最近提交：`b85502d backend: 实现人工审批 API、持久化协调器并注册执行器`、`5342e58 backend: 定义 human_approval 节点、迁移与受控等待执行器`、`cba9ebb web: 新增 V2-R3 人工审批节点与审批页面`、`ca7abb8 docs: 验收 V2-R2 并定义 V2-R3 契约`、`6552ddb backend: 新增 json_parse JSON 解析节点`、`c8bc8ca web: 新增 V2-R2 JSON 解析节点`。
 
 ## 2. 待办清单（按优先级）
 
@@ -31,9 +32,9 @@
 4. ~~可选体验项：快速成功运行无 `run_logs`~~ ✅ 已完成（提交 `40d710b`）：scheduler 输出节点生命周期日志，worker 输出运行开始/结束日志，SSE 同步推送 `run.log`。
 5. **V2-R1 已完成并推送**（Agent 节点）：真实栈验收覆盖 knowledge/http 工具、每轮模型与工具日志、SSE 事件、OpenCode Go 请求头、校验器归属/unknown node type、Web 编辑器真实后端 smoke；`human_approval`/`code` 仍以 `UNKNOWN_NODE_TYPE` 拒绝。
 6. **V2-R2 已完成并推送**（`json_parse` 节点）：真实栈与 Web 真实后端 smoke 通过；`human_approval`/`code` 仍以 `UNKNOWN_NODE_TYPE` 拒绝。
-7. **V2-R3 进行中**（Human Approval 节点 + 审批 API/页面）：契约见 `workflow-engine.md` 4.9、`database.md` 2.12、`api/openapi.yaml` 与 `api/README.md` 审批接口/规则、`requirements.md` 9.3，已向两个 Agent 派发任务；完成后由总体 Agent 统一验收并推送。
-8. 本轮验收未重跑需要本机中间件的 `go test -tags=integration ./...`（Docker 中间件映射端口与默认 3306/6379 不同）；按需可在原生/默认端口环境补跑。单元与竞态测试、真实栈与 E2E 均已通过。
-9. 后续仍待规划：Code 节点（受限代码执行）等第二版扩展。
+7. **V2-R3 已完成并推送**（Human Approval 节点 + 审批流）：迁移 0006 已在实际 MySQL 验证 down/up/幂等 up；真实栈验证通过/拒绝/取消/超时（pending→canceled）、已发布运行由触发者审批、非触发者/工作流所有者越权 404、重复决定 409；Web 审批页与运行详情审批卡片（通过/拒绝+意见）真实后端 smoke 通过。
+8. **V2-R4 进行中**（Code 节点，受限 JavaScript 沙箱）：契约见 `workflow-engine.md` 4.10、ADR-0009、`requirements.md` 9.4，已向两个 Agent 派发任务。
+9. 本轮验收未重跑需要本机中间件的 `go test -tags=integration ./...`（Docker 中间件映射端口与默认 3306/6379 不同）；按需可在原生/默认端口环境补跑。单元与竞态测试、真实栈与 E2E 均已通过。
 
 ## 3. 机器 1（已跑通的参考环境，Windows 11）
 
@@ -133,4 +134,5 @@ Orca 内用 Agent 间邮件（`orca orchestration send/check/reply`）沟通；�
 | Docker 中间件端口与本机原生服务冲突 | 在 `deploy/.env` 设置 `MYSQL_PORT` / `REDIS_PORT`（如 3307/6380）；后端容器内仍走 `mysql:3306` / `redis:6379` |
 | `minio/minio` 官方镜像无法拉取 | 使用可用 MinIO 兼容镜像并本地 `docker tag <image> minio/minio:latest`，compose 无需修改 |
 | OpenCode Go 调用报 405 | baseUrl 必须为 `https://opencode.ai/inference/go/openai/v1`（或留空由后端补齐）；`https://opencode.ai/go` 不是 API 地址 |
+| 误执行 `migrate down` 清空本地数据 | `cmd/migrate down` 调用 `migrator.Down()` 会回滚**全部**迁移（删除所有表与数据）；只应用于一次性测试库。需要回滚单个迁移时用 golang-migrate CLI 指定步数或手工执行对应 `.down.sql`。2026-12-29 V2-R3 验收中曾因此重置本地 Docker 库（测试账号已重建，`test_1` 需重新填写 OpenCode Go API Key） |
 | 手工跑过一次后端口被占 | 上一进程仍占用 8080/5173/6333；结束对应进程（或改配置端口）再启动 |

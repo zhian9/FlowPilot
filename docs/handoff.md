@@ -17,9 +17,10 @@
 | 每次运行的节点/运行生命周期日志（含快速成功运行） | ✅ 完成（提交 `40d710b`），SSE `run.log` 同步推送 |
 | 真实 LLM / Embedding 成功路径（场景 A/B 完整链路） | ✅ 已用 OpenCode Go 实测：`deepseek-v4.1-flash` + `text-embedding-3-small`(1536 维) 跑通知识库检索问答与条件分支，并发布运行成功 |
 | V2-R1：Agent 自主工具调用节点（`agent`，knowledge/http 工具） | ✅ 完成并真实验收：后端 `053b155` / `d00052e`、前端 `569fa3e`；真实 OpenCode Go 实测 knowledge 与 http 工具调用（2 轮、toolCallCount≥1）、`AGENT_MAX_ITERATIONS`、校验错误码、Web 真实后端编辑/校验/调试均通过 |
-| V2-R2：JSON 解析节点（`json_parse`） | 🚧 契约已定义（`workflow-engine.md` 4.8、`requirements.md` 9.2），已派发后端/前端 Agent |
+| V2-R2：JSON 解析节点（`json_parse`） | ✅ 完成并真实验收：后端 `6552ddb`、前端 `c8bc8ca`；真实栈验证合法/非法 JSON、空串、路径缺失/类型不符、非法 path/retry/非祖先校验、发布运行，Web 真实后端编辑/校验/调试通过 |
+| V2-R3：Human Approval 节点（审批流） | 🚧 契约已定义（`workflow-engine.md` 4.9、`api/openapi.yaml` `/approvals*`、`database.md` 2.12），已派发后端/前端 Agent |
 
-最近提交：`d00052e backend: 实现 agent 节点执行器`、`053b155 backend: 定义与校验支持 agent 节点并新增 Tool Calling 客户端`、`569fa3e web: 新增 V2-R1 Agent 自主工具调用节点`、`7f26ee0 docs: 定义第二版 Agent 节点契约`、`60f4fc5 docs: 同步 OpenCode Go 契约、Docker 验证与验收状态`。
+最近提交：`6552ddb backend: 新增 json_parse JSON 解析节点`、`c8bc8ca web: 新增 V2-R2 JSON 解析节点`、`0b1a822 docs: 验收 V2-R1 并定义 V2-R2 契约`、`d00052e backend: 实现 agent 节点执行器`、`053b155 backend: 定义与校验支持 agent 节点并新增 Tool Calling 客户端`、`569fa3e web: 新增 V2-R1 Agent 节点`。
 
 ## 2. 待办清单（按优先级）
 
@@ -29,9 +30,10 @@
 3. ~~可选补充真实栈验证~~ ✅ 已完成：取消运行（251ms 进入 `canceled`，在途节点 `canceled`、未开始节点 `pending`，二次取消 `40901`）；限流 `42901`（同一用户名第 6 次登录失败；并发第 3 个运行）；40902 双窗口 UI（冲突横幅、停止自动保存、保存按钮禁用、重新加载服务端草稿恢复）；21MB 上传返回 `400/40001`（提示"文件大小不能超过 20MB"）。
 4. ~~可选体验项：快速成功运行无 `run_logs`~~ ✅ 已完成（提交 `40d710b`）：scheduler 输出节点生命周期日志，worker 输出运行开始/结束日志，SSE 同步推送 `run.log`。
 5. **V2-R1 已完成并推送**（Agent 节点）：真实栈验收覆盖 knowledge/http 工具、每轮模型与工具日志、SSE 事件、OpenCode Go 请求头、校验器归属/unknown node type、Web 编辑器真实后端 smoke；`human_approval`/`code` 仍以 `UNKNOWN_NODE_TYPE` 拒绝。
-6. **V2-R2 进行中**（`json_parse` 节点）：契约见 `workflow-engine.md` 4.8、`requirements.md` 9.2、ADR-0006 实施记录，已向两个 Agent 派发任务；完成后由总体 Agent 统一验收并推送。
-7. 本轮验收未重跑需要本机中间件的 `go test -tags=integration ./...`（Docker 中间件映射端口与默认 3306/6379 不同）；按需可在原生/默认端口环境补跑。单元与竞态测试、真实栈与 E2E 均已通过。
-8. 后续仍待规划：Human Approval 节点（审批流）与 Code 节点（受限代码执行）等第二版扩展。
+6. **V2-R2 已完成并推送**（`json_parse` 节点）：真实栈与 Web 真实后端 smoke 通过；`human_approval`/`code` 仍以 `UNKNOWN_NODE_TYPE` 拒绝。
+7. **V2-R3 进行中**（Human Approval 节点 + 审批 API/页面）：契约见 `workflow-engine.md` 4.9、`database.md` 2.12、`api/openapi.yaml` 与 `api/README.md` 审批接口/规则、`requirements.md` 9.3，已向两个 Agent 派发任务；完成后由总体 Agent 统一验收并推送。
+8. 本轮验收未重跑需要本机中间件的 `go test -tags=integration ./...`（Docker 中间件映射端口与默认 3306/6379 不同）；按需可在原生/默认端口环境补跑。单元与竞态测试、真实栈与 E2E 均已通过。
+9. 后续仍待规划：Code 节点（受限代码执行）等第二版扩展。
 
 ## 3. 机器 1（已跑通的参考环境，Windows 11）
 

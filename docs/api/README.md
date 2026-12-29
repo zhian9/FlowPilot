@@ -107,6 +107,8 @@
 | GET | `/runs/{id}/logs` | 是 | 日志增量（`afterId/limit`） | 200 |
 | GET | `/runs/{id}/events` | 是 | SSE 实时事件流 | 200（`text/event-stream`） |
 | POST | `/runs/{id}/cancel` | 是 | 取消运行 | 200 |
+| GET | `/approvals` | 是 | 当前用户的审批列表（`status/runId/page/pageSize`） | 200 |
+| POST | `/approvals/{id}/decision` | 是 | 提交审批决定（通过/拒绝） | 200 |
 | GET | `/published-workflows` | 是 | 已发布工作流列表（`keyword/page/pageSize`） | 200 |
 | GET | `/published-workflows/{id}` | 是 | 已发布工作流详情（含 `inputs`） | 200 |
 | GET | `/knowledge-bases` | 是 | 知识库列表 | 200 |
@@ -204,6 +206,14 @@
 - `GET /healthz`：`200 {"status":"ok"}`。
 - `GET /readyz`：全部依赖正常 `200 {"status":"ok","checks":{"mysql":"ok","redis":"ok","qdrant":"ok","minio":"ok"}}`；任一失败 `503`，失败项为错误摘要。两者均不套信封。
 
+### 4.9 人工审批（human_approval 节点）
+
+- 审批记录在执行到 `human_approval` 节点时创建/复用（`workflow-engine.md` 4.9）；`approver` 固定为运行触发者 `workflow_runs.triggered_by`。
+- `GET /approvals`：只返回 `approver_user_id = 当前用户` 的审批；`status` 默认 `pending`（仅待审批），`all` 返回全部状态；`runId` 可选过滤；按 `createdAt` 倒序分页；返回 `{ items, total, page, pageSize }`。
+- `POST /approvals/{id}/decision`：请求体 `{ "decision": "approved" | "rejected", "comment": "..." }`，`comment` 可选 ≤ 500 字符。仅审批人可操作，他人（包括非触发者的工作流所有者）操作返回 `40401`；审批不存在也返回 `40401`。审批必须处于 `pending` 且关联运行仍为 `pending`/`running`，否则返回 `40901`（条件更新 `WHERE id=? AND status='pending'`，并发只有一次成功）。成功后返回更新后的 `Approval`，节点继续执行：`approved` → 节点成功并输出 `{approved: true, comment}`；`rejected` → 节点失败 `APPROVAL_REJECTED`。
+- 节点超时/运行取消时，仍为 `pending` 的审批由执行器条件更新为 `canceled`，不再出现在 `pending` 列表；`GET /approvals?status=all` 仍可查到。
+- 审批状态为 REST 事实查询，不新增 SSE 事件；Web 运行详情/调试面板对触发者展示待审批卡片与通过/拒绝操作，并在运行未终态且有 `human_approval` 节点运行时轮询 `GET /approvals?runId=`；独立「审批」页列出当前用户的待审批/全部审批。
+
 ## 5. 实时事件（SSE）
 
 `GET /runs/{id}/events`（`Accept: text/event-stream`）
@@ -244,6 +254,8 @@ data: {"runId":1024,"nodeId":"llm_1","nodeType":"llm","nodeName":"生成回答",
 | 已发布工作流列表/详情 | ✗ | ✓ | ✓ |
 | 运行已发布工作流（`mode=published`） | ✗ | ✓ | ✓ |
 | 查看自己触发的运行（详情/日志/SSE/取消） | ✗ | ✓ | ✓ |
+| 查看/处理自己触发的运行的人工审批 | ✗ | ✓（仅审批人=触发者） | ✓（仅触发者） |
+| 查看/处理他人触发运行的人工审批 | ✗ | ✗（404） | ✗（非触发者为 404） |
 | 查看他人工作流下的运行记录 | ✗ | ✗（404） | ✓ |
 | 工作流 CRUD、草稿读写、校验、发布、下线、版本、复制 | ✗ | ✗（404） | ✓ |
 | 调试运行（`mode=debug`） | ✗ | ✗（404） | ✓ |
@@ -262,6 +274,7 @@ data: {"runId":1024,"nodeId":"llm_1","nodeType":"llm","nodeName":"生成回答",
 - 调试运行：`POST /runs` → 用 `fetch` 打开 SSE（失败降级为 1 秒轮询）→ 结束或离开页面时 `AbortController.abort()`。
 - SSE 请求无法使用 `EventSource`（不能带 `Authorization`），必须用 `fetch` + `ReadableStream` 逐行解析 `event:`/`data:`/`id:`。
 - 文档上传后轮询文档详情；知识库列表在页面切回时重新拉取。
+- 人工审批：Web 提供「审批」页面列出 `GET /approvals`（待审批/全部），对 `pending` 项提供通过/拒绝（可填审批意见）；运行详情/调试/实时面板中若当前用户是触发者且存在待审批记录，展示审批卡片与操作按钮，并在运行非终态时轮询 `GET /approvals?runId=`（1 秒，运行终态或离开页面停止）。
 
 ### 8.2 微信小程序（Taro）——暂缓
 

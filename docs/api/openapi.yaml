@@ -25,6 +25,8 @@ tags:
     description: 工作流管理与版本
   - name: Runs
     description: 运行创建、查询、日志、SSE、取消
+  - name: Approvals
+    description: 人工审批（human_approval 节点）
   - name: PublishedWorkflows
     description: 已发布工作流（运行端）
   - name: KnowledgeBases
@@ -789,6 +791,64 @@ paths:
                     required: [data]
                     properties:
                       data: { $ref: '#/components/schemas/CancelResult' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/v1/approvals:
+    get:
+      tags: [Approvals]
+      summary: 当前用户的人工审批列表（审批人 = 运行触发者）
+      parameters:
+        - name: status
+          in: query
+          description: pending（默认）仅待审批；all 返回全部状态
+          schema: { type: string, enum: [pending, all], default: pending }
+        - name: runId
+          in: query
+          description: 按运行 ID 过滤
+          schema: { type: integer, format: int64 }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 审批分页列表（按 createdAt 倒序）
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/ApprovalPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/v1/approvals/{id}/decision:
+    post:
+      tags: [Approvals]
+      summary: 提交人工审批决定（通过/拒绝）
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApprovalDecisionRequest' }
+      responses:
+        '200':
+          description: 审批已处理
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/Approval' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
@@ -1699,6 +1759,46 @@ components:
         id: { type: integer, format: int64, example: 1024 }
         status: { $ref: '#/components/schemas/RunStatus' }
         cancelRequested: { type: boolean, example: true }
+
+    # ---------- 人工审批（human_approval 节点） ----------
+    ApprovalStatus:
+      type: string
+      enum: [pending, approved, rejected, canceled]
+    Approval:
+      type: object
+      required: [id, runId, workflowId, workflowName, nodeId, title, description, status, decisionComment, decidedAt, createdAt]
+      properties:
+        id: { type: integer, format: int64, example: 7 }
+        runId: { type: integer, format: int64, example: 1024 }
+        workflowId: { type: integer, format: int64, example: 12 }
+        workflowName: { type: string, example: 售后审批 }
+        nodeId: { type: string, example: approval_1 }
+        title: { type: string, example: 确认执行退款操作 }
+        description: { type: string, example: "用户问题：退款多久到账" }
+        status: { $ref: '#/components/schemas/ApprovalStatus' }
+        decisionComment: { type: string, example: "" }
+        decidedAt: { type: string, format: date-time, nullable: true, example: null }
+        createdAt: { type: string, format: date-time }
+    ApprovalPage:
+      type: object
+      required: [items, total, page, pageSize]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Approval' }
+        total: { type: integer, example: 3 }
+        page: { type: integer, example: 1 }
+        pageSize: { type: integer, example: 20 }
+    ApprovalDecisionRequest:
+      type: object
+      required: [decision]
+      properties:
+        decision: { type: string, enum: [approved, rejected] }
+        comment:
+          type: string
+          maxLength: 500
+          description: 审批意见（可选，≤ 500 字符）
+          example: 同意退款
 
     # ---------- 已发布工作流 ----------
     PublishedWorkflow:

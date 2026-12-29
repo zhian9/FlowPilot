@@ -19,6 +19,7 @@ users 1─N model_configs
 users 1─N workflows 1─N workflow_versions
                      1─N workflow_runs 1─N node_runs
                                        1─N run_logs
+                                       1─N node_approvals（唯一 (run_id, node_id)）
 users 1─N knowledge_bases 1─N kb_documents 1─N kb_chunks
 knowledge_bases N─1 model_configs (embedding 类型)
 workflow_runs N─1 workflow_versions (可空，debug 运行无版本)
@@ -258,6 +259,26 @@ pending → canceled（尚未被 Worker 领取时取消）
 
 说明：向量只存 Qdrant；`kb_chunks` 是分片文本的事实来源。检索结果以 Qdrant payload 返回内容，`chunk_id` 可回查本表。
 
+### 2.12 node_approvals — 人工审批记录（第二版 V2-R3）
+
+| 字段 | 类型 | 可空 | 默认 | 说明 |
+| --- | --- | --- | --- | --- |
+| id | BIGINT UNSIGNED | N | AI | 主键 |
+| run_id | BIGINT UNSIGNED | N | — | FK → workflow_runs.id |
+| node_id | VARCHAR(32) | N | — | human_approval 节点 ID |
+| approver_user_id | BIGINT UNSIGNED | N | — | 审批人 = 运行触发者 `workflow_runs.triggered_by` |
+| status | VARCHAR(16) | N | 'pending' | `pending` / `approved` / `rejected` / `canceled` |
+| title | VARCHAR(200) | N | — | 求值后的审批标题 |
+| description | VARCHAR(2000) | N | '' | 求值后的审批说明 |
+| decision_comment | VARCHAR(500) | N | '' | 审批意见 |
+| decided_at | DATETIME(3) | Y | NULL | 审批/取消时间 |
+| created_at | DATETIME(3) | N | — | |
+| updated_at | DATETIME(3) | N | — | |
+
+索引：`UNIQUE uk_run_node(run_id, node_id)`，`INDEX idx_approver_status(approver_user_id, status, created_at)`，`INDEX idx_run_status(run_id, status)`。FK `run_id` → `workflow_runs(id)` ON DELETE CASCADE；FK `approver_user_id` → `users(id)` ON DELETE CASCADE。
+
+说明：迁移文件 `backend/migrations/0006_node_approvals.{up,down}.sql`。状态更新使用条件更新 `WHERE id=? AND status='pending'` 并检查 `RowsAffected`；节点等待因超时/取消结束时把仍为 `pending` 的记录更新为 `canceled`。运行删除/用户删除级联清理。
+
 ## 3. Qdrant 数据设计
 
 - 集合：每个知识库一个，名称 `kb_{kbId}`（与 `knowledge_bases.collection_name` 一致）。
@@ -297,6 +318,7 @@ pending → canceled（尚未被 Worker 领取时取消）
 | 发布 | 校验通过 → 锁行 `SELECT ... FOR UPDATE` 取最大版本号 → 插入 workflow_versions → 更新 workflows(status, published_version_id) | 无（纯 DB） |
 | 创建运行 | 插入 workflow_runs(pending) | `XADD` 失败：运行保持 pending，由"孤儿扫描"（每 30s 扫描 pending 超过 60s 的记录重新 XADD）补偿 |
 | 节点状态更新 | 单行更新 node_runs + 事件发布 | 事件发布失败只影响实时性，轮询/SSE 重连可补齐 |
+| 人工审批 | 插入/复用 node_approvals(pending)；决定时条件更新 `WHERE id=? AND status='pending'`，影响行 0 → 40901 | 节点超时/取消时条件更新 pending → canceled；决定与节点等待通过 DB 轮询协作 |
 | 创建知识库 | 插入 knowledge_bases → 更新 collection_name → 提交后创建 Qdrant 集合 | Qdrant 集合创建失败：删除刚插入的行并返回错误（先建集合再提交也可，二选一，实现阶段定为"提交后建集合，失败补偿删除"） |
 | 文档处理完成 | `INSERT kb_chunks` + `UPDATE kb_documents(status=ready, chunk_count)` | Qdrant upsert 分两阶段：先写 Qdrant 再提交 DB（Qdrant 成功而 DB 失败时重新处理会通过 `document_id` 过滤先删后插，幂等） |
 | 删除文档 | 删除 kb_documents（级联 kb_chunks） | 先删 Qdrant 点、再删 MinIO 对象、再删 DB；Qdrant/MinIO 删除失败只记日志（残留向量通过 kb_id/document_id 过滤，不会被其他库检索影响，重新建文档 ID 不同不会误命中） |
@@ -320,6 +342,7 @@ pending → canceled（尚未被 Worker 领取时取消）
 | workflow_runs | 10⁴ | 保留全量；按 `created_at` 可归档 |
 | node_runs | 10⁵ | 每次运行 3～10 节点 |
 | run_logs | 10⁶ 以内 | 单运行上限 2000 条 |
+| node_approvals | 10³～10⁴ | 仅 human_approval 节点 |
 | kb_chunks | 10⁵ | 每文档数百片 |
 
 不需要分库分表与冷数据归档；若 `run_logs` 增长过快，可在配置中加保留天数清理任务（非第一版必须）。

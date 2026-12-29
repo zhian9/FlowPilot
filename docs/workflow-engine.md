@@ -1,13 +1,13 @@
 # 04 工作流数据结构设计
 
-本文档定义：工作流定义 JSON（画布、节点、边）、节点（第一版 6 种，第二版新增 `agent`、`json_parse`）的配置与输出、模板与条件表达式、校验规则、执行语义、运行时错误码。它是后端 `engine/` 与 Web 编辑器的共同契约。
+本文档定义：工作流定义 JSON（画布、节点、边）、节点（第一版 6 种，第二版新增 `agent`、`json_parse`、`human_approval`）的配置与输出、模板与条件表达式、校验规则、执行语义、运行时错误码。它是后端 `engine/` 与 Web 编辑器的共同契约。
 
 ## 1. 设计原则
 
 1. **一份定义同时服务画布与引擎**：React Flow 需要的 `nodes[].position` 与引擎需要的 `nodes[].config / edges[]` 放在同一个 JSON 里；引擎忽略 `position` 和 `name` 等展示字段。
 2. **显式、可校验、可序列化**：不使用通用脚本语言（禁止 eval、JS 表达式、任意函数调用），模板与条件都是受限 DSL，可静态校验、可安全求值。详见 ADR-0006。
 3. **类型化节点配置**：每种节点有固定字段集合，未知字段在校验时报 `INVALID_CONFIG`（防拼写错误导致配置被静默忽略）。
-4. **YAGNI**：第一版定义 6 种节点；第二版新增 `agent`（4.7）与 `json_parse`（4.8）。`human_approval` / `code` 仍是保留类型名，校验器以 `UNKNOWN_NODE_TYPE` 拒绝。
+4. **YAGNI**：第一版定义 6 种节点；第二版新增 `agent`（4.7）、`json_parse`（4.8）与 `human_approval`（4.9）。`code` 仍是保留类型名，校验器以 `UNKNOWN_NODE_TYPE` 拒绝。
 
 ## 2. 顶层结构
 
@@ -44,14 +44,14 @@
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | id | string | 是 | 唯一节点 ID。规则：`^[a-zA-Z][a-zA-Z0-9_]{0,31}$`，且不能是保留字 `run`、`sys`。React Flow 生成的 ID 可直接使用（如 `llm_a1b2`） |
-| type | string | 是 | `start` / `end` / `llm` / `condition` / `http` / `knowledge` / `agent`（第二版）/ `json_parse`（第二版） |
+| type | string | 是 | `start` / `end` / `llm` / `condition` / `http` / `knowledge` / `agent`（第二版）/ `json_parse`（第二版）/ `human_approval`（第二版） |
 | name | string | 否 | 显示名，1～50 字符；缺省时后端/前端按类型给默认名（如"大语言模型"）。仅用于展示与日志 |
 | position | object | 否 | `{x: number, y: number}`，缺省 `{0,0}`；仅编辑器使用 |
 | timeoutMs | integer | 否 | 节点超时，范围 1000～300000；缺省取类型默认值（见下表） |
 | retry | object | 否 | `{maxAttempts: 1..3, backoffMs: 100..5000}`，缺省 `{1, 500}`；仅 `llm` / `http` / `knowledge` / `agent` 生效，其他类型校验报 `INVALID_CONFIG` |
 | config | object | 是 | 节点类型专属配置，见第 4 节 |
 
-各类型默认超时：`start` 5000ms，`end` 5000ms，`condition` 5000ms，`http` 30000ms，`llm` 120000ms，`knowledge` 30000ms，`agent` 180000ms，`json_parse` 5000ms。
+各类型默认超时：`start` 5000ms，`end` 5000ms，`condition` 5000ms，`http` 30000ms，`llm` 120000ms，`knowledge` 30000ms，`agent` 180000ms，`json_parse` 5000ms，`human_approval` 300000ms。
 
 重试策略：第 n 次重试（n 从 1 开始）前等待 `backoffMs * 2^(n-1)` 毫秒；只有执行器标记为可重试的错误才重试（见 7.3）。
 
@@ -388,6 +388,38 @@
 - 可重试配置：不支持（与 `condition`/`start`/`end` 相同，`retry` 字段报 `INVALID_CONFIG`）；默认超时 5000ms。
 - 节点不产生额外业务日志（生命周期日志由调度器输出）。
 
+### 4.9 human_approval — 人工审批节点（第二版）
+
+```json
+{
+  "id": "approval_1",
+  "type": "human_approval",
+  "name": "人工确认",
+  "timeoutMs": 300000,
+  "config": {
+    "title": "确认执行退款操作",
+    "description": "用户问题：{{ start_1.question }}\n模型建议：{{ llm_1.text }}"
+  }
+}
+```
+
+| 字段 | 必填 | 说明 |
+| --- | --- | --- |
+| title | 是 | 审批标题，模板字符串，≤ 200 字符；求值并转字符串后去空白不能为空，否则节点失败 `NODE_EXECUTION_FAILED`（不可重试） |
+| description | 否 | 审批说明，模板字符串，≤ 2000 字符，默认空串 |
+
+- 边的 handle：入边 `in`，出边 `out`。
+- 节点运行 `input`（求值后）：`{title, description}`。
+- 审批人：**运行触发者**（`workflow_runs.triggered_by`）；工作流所有者若未触发该运行，只能查看运行记录，不能审批。
+- 审批记录：节点开始执行时按 `(run_id, node_id)` 唯一创建/复用 `node_approvals` 记录（`docs/database.md` 2.12），初始状态 `pending`，展示 `title` / `description`。若同 `(run_id, node_id)` 已有 `approved` / `rejected` 记录（崩溃恢复后重跑），直接沿用已有决定；若为 `canceled`，重新置为 `pending` 并等待。
+- 等待语义：
+  1. 节点在 `Execute` 内等待审批决定（执行器向审批协调器查询/等待，最多阻塞到节点超时），期间节点状态保持 `running`，运行状态保持 `running`。
+  2. 审批通过（`approved`）→ 节点成功，输出 `{"approved": true, "comment": "<审批意见，可为空>"}`。
+  3. 审批拒绝（`rejected`）→ 节点失败 `APPROVAL_REJECTED`（不可重试），错误消息为 `人工审批被拒绝`（有意见时为 `人工审批被拒绝：<comment>`），随后按快速失败语义终止运行。
+  4. 节点超时（默认 300000ms，受通用 `timeoutMs` 1000～300000 约束）→ 按通用超时语义失败 `NODE_TIMEOUT`；节点 context 被取消（用户取消/运行超时/并行节点失败）→ 节点 `canceled`。等待因超时或取消而结束时，把仍为 `pending` 的审批记录条件更新为 `canceled`。
+- 审批决定只能由审批人通过 `POST /approvals/{id}/decision` 提交（见 `docs/api/README.md` 4.9）；审批状态通过 REST `GET /approvals` 查询，不新增 SSE 事件。
+- 可重试配置：不支持（`retry` 字段报 `INVALID_CONFIG`）；节点不产生额外业务日志。
+
 ## 5. 边（Edge）
 
 ```json
@@ -425,7 +457,7 @@
 - 字符串中任何不匹配 `{{ 路径 }}` 语法的 `{{` 都视为语法错误（`TEMPLATE_SYNTAX`）；需要输出字面量 `{{` 时第一版不支持转义（提示词中请避免连续双花括号）。单个 `{` `}`（例如 JSON 示例）不受影响。
 - **作用域与依赖规则**：只能引用**祖先节点**（沿边反向可达）或 `run`；校验器对有向图做可达性判断，引用非祖先节点报 `NON_ANCESTOR_REF`。由此保证"节点被执行时，它引用的所有节点都一定已经成功执行"（因为被跳过的节点会跳过其所有后代，见第 7 节）。`end` 节点的引用还有支配（dominance）要求，见 7.2。
 
-允许使用模板的字段：`end.outputs[].value`、`llm.systemPrompt`、`llm.userPrompt`、`condition` 表达式中的 `left`/`right`、`http.url`、`http.headers[].value`、`http.query[].value`、`http.body` 的字符串叶子、`knowledge.query`、`agent.systemPrompt`、`agent.userPrompt`，`agent.tools[type=http]` 的 `url` / `headers[].value` / `query[].value` / `body` 字符串叶子，以及 `json_parse.input`。
+允许使用模板的字段：`end.outputs[].value`、`llm.systemPrompt`、`llm.userPrompt`、`condition` 表达式中的 `left`/`right`、`http.url`、`http.headers[].value`、`http.query[].value`、`http.body` 的字符串叶子、`knowledge.query`、`agent.systemPrompt`、`agent.userPrompt`，`agent.tools[type=http]` 的 `url` / `headers[].value` / `query[].value` / `body` 字符串叶子，`json_parse.input`，以及 `human_approval.title` / `human_approval.description`。
 
 ### 6.2 条件表达式
 
@@ -472,7 +504,7 @@
 调度规则（对每个节点 v）：
 
 1. **可执行**：
-   - 普通节点（`start` / `llm` / `condition` / `http` / `knowledge` / `agent` / `json_parse`）：v 的所有入边都已解析，且**全部为 `fired`**（严格 AND 汇合）；`start` 无入边，恒满足。
+   - 普通节点（`start` / `llm` / `condition` / `http` / `knowledge` / `agent` / `json_parse` / `human_approval`）：v 的所有入边都已解析，且**全部为 `fired`**（严格 AND 汇合）；`start` 无入边，恒满足。
    - `end` 节点：v 的所有入边都已解析，且**至少一条为 `fired`**（OR 汇合）。允许 1～10 个 `end`，使条件分支可以各自结束自己的子图。
 2. **跳过**：v 的所有入边都已解析，但不满足上述可执行条件（至少一条入边为 `skipped`）→ 标记 `skipped`（`input` / `output` 为 null），其所有出边立即标为 `skipped`，并递归应用到后继节点。
 3. 否则 v 继续等待（尚有入边未解析）。
@@ -499,6 +531,7 @@
 | knowledge | `{knowledgeBaseId, query, topK, scoreThreshold}` | `{chunks, context}` |
 | agent | `{modelConfigId, systemPrompt, userPrompt, temperature, maxTokens, maxIterations, tools}`（tools 为求值后的工具配置） | `{text, iterations, toolCallCount}` |
 | json_parse | `{input, path}`（input 为模板求值后的字符串） | `{value}` |
+| human_approval | `{title, description}` | `{approved: true, comment}`（拒绝时节点失败，无 output） |
 
 - `input` / `output` 序列化后超过 64KB 时截断为 `{"truncated": true, "preview": "<前 4KB 文本>"}`；output 截断时 `output_truncated=1`。
 
@@ -526,6 +559,7 @@
 | `AGENT_MAX_ITERATIONS` | 否 | agent | 达到 `maxIterations` 轮后模型仍请求调用工具 |
 | `JSON_PARSE_FAILED` | 否 | json_parse | input 求值结果不是字符串，或字符串不是合法 JSON |
 | `JSON_PATH_NOT_FOUND` | 否 | json_parse | path 指向的键/下标不存在或当前值类型不匹配 |
+| `APPROVAL_REJECTED` | 否 | human_approval | 审批被拒绝 |
 | `HTTP_REQUEST_FAILED` | 是* | http | 请求失败或 `failOnHttpError` 下状态码 ≥400（*网络、超时、429、5xx 可重试） |
 | `SSRF_BLOCKED` | 否 | http | 目标地址被安全策略拒绝 |
 | `KNOWLEDGE_BASE_NOT_FOUND` | 否 | knowledge | 知识库/向量模型配置不存在 |
@@ -553,7 +587,7 @@
 | `SIZE_EXCEEDED` | 定义 > 512KB，或节点 > 100，或边 > 200 |
 | `INVALID_NODE_ID` | 节点 ID 不匹配规则或是保留字 `run`/`sys` |
 | `DUPLICATE_NODE_ID` | 节点 ID 重复 |
-| `UNKNOWN_NODE_TYPE` | 不支持的节点类型（含 human_approval/code） |
+| `UNKNOWN_NODE_TYPE` | 不支持的节点类型（含 code） |
 | `INVALID_CONFIG` | 节点 config 字段缺失、类型/范围错误、出现未知字段、`retry` 用于不支持的类型等 |
 | `INVALID_HANDLE` | 边 handle 与节点类型不匹配；条件节点 true/false 出边不是各恰好一条 |
 | `EDGE_ENDPOINT_NOT_FOUND` | 边引用了不存在的节点 |
@@ -653,4 +687,4 @@ cond_1 --false--> llm_2 → end_false
 
 - `schemaVersion` 用于未来不兼容变更；第一版只接受 `1`。
 - 新增可选字段（向后兼容）不升版本；新增节点类型在校验器与前端能力表中体现，不需要升版本。
-- 第二版已启用 `agent`（见 4.7 与 ADR-0007）与 `json_parse`（见 4.8）；`human_approval` / `code` 仍作为后续扩展预留，校验器以 `UNKNOWN_NODE_TYPE` 拒绝。
+- 第二版已启用 `agent`（4.7 与 ADR-0007）、`json_parse`（4.8）与 `human_approval`（4.9 与 ADR-0008）；`code` 仍作为后续扩展预留，校验器以 `UNKNOWN_NODE_TYPE` 拒绝。

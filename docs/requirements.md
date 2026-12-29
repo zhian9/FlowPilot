@@ -279,4 +279,18 @@ FlowPilot 是一个基于大语言模型的智能 Agent 工作流平台。用户
 | FR-JSON-02 | M | 非法输入/非法 JSON 返回 `JSON_PARSE_FAILED`；路径不存在或类型不匹配返回 `JSON_PATH_NOT_FOUND`；均不可重试 |
 | FR-JSON-03 | M | 校验器校验 `input` 模板（祖先引用）与 `path` 静态格式；`retry` 不支持；默认超时 5000ms |
 | FR-JSON-04 | M | Web 编辑器提供 `json_parse` 节点面板、配置表单（input 模板/变量选择器 + path）与输出展示；Mock 与真实后端一致 |
+| FR-JSON-04 | M | Web 编辑器提供 `json_parse` 节点面板、配置表单（input 模板/变量选择器 + path）与输出展示；Mock 与真实后端一致 |
 | FR-JSON-05 | S | 补充后端单测（解析/路径/错误码/校验）与前端 Mock/E2E 用例 |
+
+### 9.3 V2-R3：人工审批节点（`human_approval`）与审批流
+
+契约见 `workflow-engine.md` 4.9、`api/openapi.yaml` `/approvals*`、`api/README.md` 4.9、`database.md` 2.12 与 ADR-0008。
+
+| 编号 | 优先级 | 需求 |
+| --- | --- | --- |
+| FR-APPROVAL-01 | M | 新增 `human_approval` 节点：`title`（必填模板 ≤200）、`description`（可选模板 ≤2000）；默认超时 300000ms；不支持 retry；等待期间节点/运行保持 `running` |
+| FR-APPROVAL-02 | M | 审批记录持久化到 `node_approvals`（唯一 `(run_id,node_id)`），审批人固定为运行触发者；通过 → 输出 `{approved:true,comment}`；拒绝 → 节点失败 `APPROVAL_REJECTED`；超时 `NODE_TIMEOUT`；取消/超时把 pending 置 `canceled` |
+| FR-APPROVAL-03 | M | API：`GET /approvals`（当前用户审批列表，`status=pending|all`、`runId`、分页）；`POST /approvals/{id}/decision`（approved/rejected + comment ≤500，仅审批人，非 pending/运行终态 40901，越权 40401）；OpenAPI/数据库迁移 0006 同步 |
+| FR-APPROVAL-04 | M | Web「审批」页面（待审批/全部列表、通过/拒绝与意见、运行链接）；运行详情/调试/RunLivePanel 对触发者展示待审批卡片并轮询 `GET /approvals?runId=`；已处理/非触发者不显示操作 |
+| FR-APPROVAL-05 | M | 校验器支持 `human_approval` 配置/模板祖先引用/retry 拒绝；`code` 仍返回 `UNKNOWN_NODE_TYPE`；编辑器新增节点面板与配置表单；Mock 校验/模拟器保持一致 |
+| FR-APPROVAL-06 | S | 补充后端单测（校验、执行器通过/拒绝/超时/取消/恢复复用、API 权限与冲突、数据库迁移）与前端 vitest/Mock E2E |

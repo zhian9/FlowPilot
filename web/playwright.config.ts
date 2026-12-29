@@ -6,8 +6,8 @@ const BASE_URL = `http://127.0.0.1:${PORT}`
 /**
  * E2E 配置：
  * - 默认（Mock 模式）：webServer 自动启动 Vite dev server，并强制 VITE_USE_MOCK=true（走 MSW Mock，不依赖后端/Docker）；
- *   运行 e2e/ 下全部 spec（real-backend.spec.ts 因未设置 E2E_REAL 自动 skip）。
- * - 真实后端模式：设置 E2E_REAL=1 时，仅运行 e2e/real-backend.spec.ts，webServer 以 VITE_USE_MOCK=false 启动
+ *   运行 e2e/ 下全部 spec（real-backend*.spec.ts 因未设置 E2E_REAL 自动 skip）。
+ * - 真实后端模式：设置 E2E_REAL=1 时，仅运行 e2e/real-backend*.spec.ts，webServer 以 VITE_USE_MOCK=false 启动
  *   （Vite 代理 /api → http://localhost:8080，需要真实后端已在 8080 运行）；不复用已有 dev server，
  *   避免误连到 Mock 模式的 dev server。
  * - 每个测试用例使用独立的浏览器上下文（localStorage 隔离 → Mock 数据 / 登录态按用例隔离）；
@@ -19,7 +19,7 @@ const realBackend = process.env.E2E_REAL === '1'
 
 export default defineConfig({
   testDir: './e2e',
-  ...(realBackend ? { testMatch: /real-backend\.spec\.ts/ } : {}),
+  ...(realBackend ? { testMatch: /real-backend.*\.spec\.ts/ } : {}),
   timeout: 120_000,
   expect: { timeout: 10_000 },
   fullyParallel: false,

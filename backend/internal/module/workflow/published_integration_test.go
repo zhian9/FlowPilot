@@ -5,7 +5,6 @@ package workflow
 import (
 	"errors"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -82,12 +81,10 @@ func TestRepoIntegration_PublishedQueries(t *testing.T) {
 	if rows[0].ID != wf2.ID || rows[0].PublishedVersion != 1 || rows[0].Name != "订单助手" || !rows[0].PublishedAt.Equal(base.Add(2*time.Minute)) {
 		t.Errorf("rows[0] = %+v", rows[0])
 	}
-	if rows[1].ID != wf1.ID || rows[1].PublishedVersion != 1 || string(rows[1].PublishedDefinition) == "" {
+	if rows[1].ID != wf1.ID || rows[1].PublishedVersion != 1 {
 		t.Errorf("rows[1] = %+v", rows[1])
 	}
-	if got := rows[1].PublishedDefinition; !strings.Contains(string(got), "question") {
-		t.Errorf("published definition = %s, want the published snapshot", got)
-	}
+	assertJSONEqual(t, "rows[1].PublishedDefinition", rows[1].PublishedDefinition, def1)
 
 	// Keyword matches name or description.
 	byName, total, err := repo.ListPublished(ctx, "售后", 1, 20)
@@ -107,8 +104,10 @@ func TestRepoIntegration_PublishedQueries(t *testing.T) {
 
 	// GetPublished returns only published live workflows.
 	got, err := repo.GetPublished(ctx, wf1.ID)
-	if err != nil || got.ID != wf1.ID || got.PublishedVersion != 1 || !strings.Contains(string(got.PublishedDefinition), "question") {
+	if err != nil || got.ID != wf1.ID || got.PublishedVersion != 1 {
 		t.Errorf("GetPublished(wf1) = %+v, %v", got, err)
+	} else {
+		assertJSONEqual(t, "GetPublished(wf1).PublishedDefinition", got.PublishedDefinition, def1)
 	}
 	if _, err := repo.GetPublished(ctx, draft.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("GetPublished(draft) error = %v, want ErrNotFound", err)
@@ -119,8 +118,10 @@ func TestRepoIntegration_PublishedQueries(t *testing.T) {
 		t.Fatalf("Publish(v2) error = %v", err)
 	}
 	got, err = repo.GetPublished(ctx, wf1.ID)
-	if err != nil || got.PublishedVersion != 2 || !strings.Contains(string(got.PublishedDefinition), "orderId") {
+	if err != nil || got.PublishedVersion != 2 {
 		t.Errorf("GetPublished(wf1 v2) = %+v, %v", got, err)
+	} else {
+		assertJSONEqual(t, "GetPublished(wf1 v2).PublishedDefinition", got.PublishedDefinition, def2)
 	}
 
 	// Offline removes it from published queries.

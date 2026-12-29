@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -96,10 +97,21 @@ func (r *Repo) Create(ctx context.Context, mc *ModelConfig) error {
 	return nil
 }
 
-// Update persists mc. When mc.IsDefault is true, any other default config of
-// the same user and kind is cleared in the same transaction.
+// Update persists mc only when it is owned by mc.UserID. A missing or foreign
+// config returns ErrNotFound before any is_default side effects. When
+// mc.IsDefault is true, any other default config of the same user and kind is
+// cleared in the same transaction.
 func (r *Repo) Update(ctx context.Context, mc *ModelConfig) error {
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var owned int64
+		if err := tx.Model(&ModelConfig{}).
+			Where("id = ? AND user_id = ?", mc.ID, mc.UserID).
+			Count(&owned).Error; err != nil {
+			return fmt.Errorf("check model config ownership: %w", err)
+		}
+		if owned == 0 {
+			return ErrNotFound
+		}
 		if mc.IsDefault {
 			if err := lockScope(tx, mc.UserID, mc.Kind); err != nil {
 				return err
@@ -110,12 +122,42 @@ func (r *Repo) Update(ctx context.Context, mc *ModelConfig) error {
 				return fmt.Errorf("clear default model configs: %w", err)
 			}
 		}
-		if err := tx.Save(mc).Error; err != nil {
-			if mysql.IsDuplicateKey(err) {
+		now := time.Now().UTC()
+		res := tx.Model(&ModelConfig{}).
+			Where("id = ? AND user_id = ?", mc.ID, mc.UserID).
+			Updates(map[string]any{
+				"name":           mc.Name,
+				"kind":           mc.Kind,
+				"provider":       mc.Provider,
+				"base_url":       mc.BaseURL,
+				"model":          mc.Model,
+				"api_key_cipher": mc.APIKeyCipher,
+				"api_key_last4":  mc.APIKeyLast4,
+				"dimensions":     mc.Dimensions,
+				"extra":          mc.Extra,
+				"is_default":     mc.IsDefault,
+				"updated_at":     now,
+			})
+		if res.Error != nil {
+			if mysql.IsDuplicateKey(res.Error) {
 				return ErrNameTaken
 			}
-			return fmt.Errorf("update model config: %w", err)
+			return fmt.Errorf("update model config: %w", res.Error)
 		}
+		if res.RowsAffected == 0 {
+			// MySQL reports 0 changed rows when values are identical; only
+			// treat it as not-found if the owned row no longer exists.
+			var exists int64
+			if err := tx.Model(&ModelConfig{}).
+				Where("id = ? AND user_id = ?", mc.ID, mc.UserID).
+				Count(&exists).Error; err != nil {
+				return fmt.Errorf("check model config existence: %w", err)
+			}
+			if exists == 0 {
+				return ErrNotFound
+			}
+		}
+		mc.UpdatedAt = now
 		return nil
 	})
 	if err != nil {

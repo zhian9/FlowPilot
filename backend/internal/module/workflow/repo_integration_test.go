@@ -4,11 +4,13 @@ package workflow
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -45,6 +47,22 @@ func openIntegrationDB(t *testing.T) *gorm.DB {
 		}
 	})
 	return db
+}
+
+// assertJSONEqual compares JSON semantically: MySQL normalizes JSON columns
+// (key ordering and whitespace), so raw string comparison is not reliable.
+func assertJSONEqual(t *testing.T, label string, got []byte, want string) {
+	t.Helper()
+	var gotVal, wantVal any
+	if err := json.Unmarshal(got, &gotVal); err != nil {
+		t.Fatalf("%s: invalid JSON %q: %v", label, string(got), err)
+	}
+	if err := json.Unmarshal([]byte(want), &wantVal); err != nil {
+		t.Fatalf("%s: invalid expected JSON %q: %v", label, want, err)
+	}
+	if !reflect.DeepEqual(gotVal, wantVal) {
+		t.Errorf("%s = %s, want JSON equivalent to %s", label, string(got), want)
+	}
 }
 
 func TestRepoIntegration_WorkflowLifecycle(t *testing.T) {
@@ -95,9 +113,10 @@ func TestRepoIntegration_WorkflowLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FindOwned() error = %v", err)
 	}
-	if loaded.Name != "Integration WF" || string(loaded.DraftDefinition) != `{"schemaVersion":1,"nodes":[],"edges":[]}` || loaded.DraftRevision != 1 {
-		t.Errorf("loaded = %+v (def %s)", loaded, loaded.DraftDefinition)
+	if loaded.Name != "Integration WF" || loaded.DraftRevision != 1 {
+		t.Errorf("loaded = %+v", loaded)
 	}
+	assertJSONEqual(t, "DraftDefinition", loaded.DraftDefinition, `{"schemaVersion":1,"nodes":[],"edges":[]}`)
 	if _, err := repo.FindOwned(ctx, u2, wf.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("FindOwned(other user) error = %v, want ErrNotFound", err)
 	}
@@ -160,12 +179,18 @@ func TestRepoIntegration_WorkflowLifecycle(t *testing.T) {
 	if err != nil || len(list) != 2 || list[0].Version != 2 || list[1].Version != 1 {
 		t.Fatalf("ListVersions() = %+v, %v", list, err)
 	}
-	if string(list[1].Definition) != string(defV1) || list[1].Changelog != "v1" || list[1].CreatedBy != u1 {
-		t.Errorf("version 1 = %+v (def %s)", list[1], list[1].Definition)
+	if list[1].Changelog != "v1" || list[1].CreatedBy != u1 {
+		t.Errorf("version 1 = %+v", list[1])
+	}
+	// Version lists only load summary columns; definitions are loaded by FindVersion.
+	if len(list[1].Definition) != 0 {
+		t.Errorf("ListVersions should omit definition, got %s", list[1].Definition)
 	}
 	got, err := repo.FindVersion(ctx, wf.ID, 1)
-	if err != nil || got.ID != vid1 || string(got.Definition) != string(defV1) {
+	if err != nil || got.ID != vid1 {
 		t.Errorf("FindVersion(1) = %+v, %v", got, err)
+	} else {
+		assertJSONEqual(t, "FindVersion(1).Definition", got.Definition, string(defV1))
 	}
 	if _, err := repo.FindVersion(ctx, wf.ID, 99); !errors.Is(err, ErrNotFound) {
 		t.Errorf("FindVersion(99) error = %v, want ErrNotFound", err)

@@ -318,6 +318,9 @@ func (s *Service) Update(ctx context.Context, userID, id int64, req UpdateReques
 		if errors.Is(err, ErrNameTaken) {
 			return ModelConfigDTO{}, response.Conflict("名称已存在")
 		}
+		if errors.Is(err, ErrNotFound) {
+			return ModelConfigDTO{}, response.NotFound("模型配置不存在")
+		}
 		return ModelConfigDTO{}, err
 	}
 	return s.toDTO(mc)

@@ -117,7 +117,9 @@ func (r *Repo) UpdateMeta(ctx context.Context, userID, id int64, updates map[str
 }
 
 // SaveDraft performs the optimistic-locking draft update. It returns
-// ErrRevisionConflict when the revision does not match.
+// ErrNotFound when the live workflow does not exist or belongs to another
+// user, and ErrRevisionConflict when it exists but the revision does not
+// match.
 func (r *Repo) SaveDraft(ctx context.Context, userID, id, expectedRevision int64, def JSONBlob, now time.Time) (int64, error) {
 	res := r.db.WithContext(ctx).Model(&Workflow{}).
 		Where("id = ? AND user_id = ? AND draft_revision = ? AND deleted_at IS NULL", id, userID, expectedRevision).
@@ -130,6 +132,15 @@ func (r *Repo) SaveDraft(ctx context.Context, userID, id, expectedRevision int64
 		return 0, fmt.Errorf("save workflow draft: %w", res.Error)
 	}
 	if res.RowsAffected == 0 {
+		var exists int64
+		if err := r.db.WithContext(ctx).Model(&Workflow{}).
+			Where("id = ? AND user_id = ? AND deleted_at IS NULL", id, userID).
+			Count(&exists).Error; err != nil {
+			return 0, fmt.Errorf("check workflow existence: %w", err)
+		}
+		if exists == 0 {
+			return 0, ErrNotFound
+		}
 		return 0, ErrRevisionConflict
 	}
 	return expectedRevision + 1, nil

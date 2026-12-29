@@ -142,6 +142,17 @@ func TestRepoIntegration_IsDefaultAndOwnership(t *testing.T) {
 		t.Errorf("clearing a1 unexpectedly changed defaults")
 	}
 
+	// Updating nullable pointer fields (embedding dimensions) persists correctly.
+	e1Reloaded := reload(u1, e1.ID)
+	dims16 := 16
+	e1Reloaded.Dimensions = &dims16
+	if err := repo.Update(ctx, e1Reloaded); err != nil {
+		t.Fatalf("Update(e1 dimensions) error = %v", err)
+	}
+	if got := reload(u1, e1.ID).Dimensions; got == nil || *got != 16 {
+		t.Errorf("e1 dimensions after update = %v, want 16", got)
+	}
+
 	// List ordering and kind filter.
 	all, err := repo.ListByUser(ctx, u1, "")
 	if err != nil {
@@ -167,6 +178,9 @@ func TestRepoIntegration_IsDefaultAndOwnership(t *testing.T) {
 	foreign.ID = a1.ID
 	if err := repo.Update(ctx, foreign); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Update(foreign) error = %v, want ErrNotFound", err)
+	}
+	if !reload(u2, b1.ID).IsDefault {
+		t.Errorf("foreign Update must not clear the other user's defaults")
 	}
 	if err := repo.Delete(ctx, u2, a1.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("Delete(foreign) error = %v, want ErrNotFound", err)

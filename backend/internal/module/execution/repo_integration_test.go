@@ -4,10 +4,12 @@ package execution
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
+	"reflect"
 	"testing"
 	"time"
 
@@ -44,6 +46,22 @@ func openIntegrationDB(t *testing.T) *gorm.DB {
 	return db
 }
 
+// assertJSONEqual compares JSON semantically: MySQL normalizes JSON columns
+// (key ordering and whitespace), so raw string comparison is not reliable.
+func assertJSONEqual(t *testing.T, label string, got []byte, want string) {
+	t.Helper()
+	var gotVal, wantVal any
+	if err := json.Unmarshal(got, &gotVal); err != nil {
+		t.Fatalf("%s: invalid JSON %q: %v", label, string(got), err)
+	}
+	if err := json.Unmarshal([]byte(want), &wantVal); err != nil {
+		t.Fatalf("%s: invalid expected JSON %q: %v", label, want, err)
+	}
+	if !reflect.DeepEqual(gotVal, wantVal) {
+		t.Errorf("%s = %s, want JSON equivalent to %s", label, string(got), want)
+	}
+}
+
 func TestRepoIntegration_RunLifecycle(t *testing.T) {
 	db := openIntegrationDB(t)
 	ctx := t.Context()
@@ -78,9 +96,10 @@ func TestRepoIntegration_RunLifecycle(t *testing.T) {
 	}
 
 	loaded, err := repo.FindRun(ctx, run.ID)
-	if err != nil || loaded.Status != "pending" || string(loaded.Input) != `{"q":"hi"}` {
+	if err != nil || loaded.Status != "pending" {
 		t.Fatalf("FindRun() = %+v, %v", loaded, err)
 	}
+	assertJSONEqual(t, "FindRun().Input", loaded.Input, `{"q":"hi"}`)
 	if _, err := repo.FindRun(ctx, 1<<60); err != ErrNotFound {
 		t.Errorf("FindRun(missing) error = %v, want ErrNotFound", err)
 	}
@@ -149,9 +168,10 @@ func TestRepoIntegration_RunLifecycle(t *testing.T) {
 			llm = &nodeRuns[i]
 		}
 	}
-	if llm == nil || llm.ID != llmID || llm.Status != "succeeded" || string(llm.Output) != `{"text":"L"}` || llm.OutputTruncated {
+	if llm == nil || llm.ID != llmID || llm.Status != "succeeded" || llm.OutputTruncated {
 		t.Fatalf("finished llm node run = %+v", llm)
 	}
+	assertJSONEqual(t, "llm.Output", llm.Output, `{"text":"L"}`)
 
 	// Simulate crash: start another node, then EnsureNodeRuns resets running
 	// rows to pending while preserving succeeded rows.
@@ -168,9 +188,10 @@ func TestRepoIntegration_RunLifecycle(t *testing.T) {
 	for _, nr := range nodeRuns {
 		switch nr.NodeID {
 		case "llm_1":
-			if nr.Status != "succeeded" || nr.Attempt != 1 || string(nr.Output) != `{"text":"L"}` {
+			if nr.Status != "succeeded" || nr.Attempt != 1 {
 				t.Errorf("succeeded node was modified by reset: %+v", nr)
 			}
+			assertJSONEqual(t, "reset llm.Output", nr.Output, `{"text":"L"}`)
 		case "end_1":
 			if nr.Status != "pending" || nr.Attempt != 0 || nr.StartedAt != nil || nr.FinishedAt != nil || nr.DurationMs != nil {
 				t.Errorf("running node was not reset: %+v", nr)
@@ -203,9 +224,10 @@ func TestRepoIntegration_RunLifecycle(t *testing.T) {
 	if err != nil || len(logs) != 2 || !hasMore || logs[0].ID >= logs[1].ID {
 		t.Fatalf("ListLogs(limit 2) = %d items, hasMore=%v, err=%v", len(logs), hasMore, err)
 	}
-	if logs[0].NodeRunID == nil || *logs[0].NodeRunID != llmID || string(logs[0].Fields) != `{"i":1}` {
+	if logs[0].NodeRunID == nil || *logs[0].NodeRunID != llmID {
 		t.Errorf("first log = %+v", logs[0])
 	}
+	assertJSONEqual(t, "logs[0].Fields", logs[0].Fields, `{"i":1}`)
 	logs2, hasMore, err := repo.ListLogs(ctx, run.ID, logs[1].ID, 2)
 	if err != nil || len(logs2) != 1 || hasMore {
 		t.Errorf("ListLogs(after last) = %d items, hasMore=%v, err=%v", len(logs2), hasMore, err)
@@ -237,9 +259,10 @@ func TestRepoIntegration_RunLifecycle(t *testing.T) {
 		t.Errorf("second FinalizeRun() = %v, %v; want false", ok, err)
 	}
 	loaded, _ = repo.FindRun(ctx, run.ID)
-	if loaded.Status != "succeeded" || string(loaded.Output) != `{"result":"ok"}` || loaded.FinishedAt == nil || loaded.DurationMs == nil || *loaded.DurationMs != 1000 || loaded.ErrorCode != nil {
+	if loaded.Status != "succeeded" || loaded.FinishedAt == nil || loaded.DurationMs == nil || *loaded.DurationMs != 1000 || loaded.ErrorCode != nil {
 		t.Errorf("finalized run = %+v", loaded)
 	}
+	assertJSONEqual(t, "finalized.Output", loaded.Output, `{"result":"ok"}`)
 	// MarkCancelRequested on a terminal run returns false.
 	ok, err = repo.MarkCancelRequested(ctx, run.ID, now)
 	if err != nil || ok {

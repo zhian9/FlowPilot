@@ -7,7 +7,8 @@ import (
 	"strings"
 )
 
-// Known node types in schemaVersion 1.
+// Known node types in schemaVersion 1 (agent added in v2, see
+// docs/workflow-engine.md 4.7).
 const (
 	NodeTypeStart     = "start"
 	NodeTypeEnd       = "end"
@@ -15,6 +16,7 @@ const (
 	NodeTypeCondition = "condition"
 	NodeTypeHTTP      = "http"
 	NodeTypeKnowledge = "knowledge"
+	NodeTypeAgent     = "agent"
 )
 
 // Reserved node IDs and template roots.
@@ -214,10 +216,46 @@ type KnowledgeConfig struct {
 // NodeType implements NodeConfig.
 func (*KnowledgeConfig) NodeType() string { return NodeTypeKnowledge }
 
-// IsKnownNodeType reports whether t is one of the six v1 node types.
+// Agent tool types.
+const (
+	AgentToolTypeKnowledge = "knowledge"
+	AgentToolTypeHTTP      = "http"
+)
+
+// AgentKnowledgeTool is the config of an agent knowledge tool.
+type AgentKnowledgeTool struct {
+	KnowledgeBaseID int64
+	TopK            int
+	ScoreThreshold  float64
+}
+
+// AgentTool is one tool exposed to the model by an agent node.
+type AgentTool struct {
+	Type        string
+	Name        string
+	Description string
+	Knowledge   *AgentKnowledgeTool
+	HTTP        *HTTPConfig
+}
+
+// AgentConfig is the typed config of an agent node.
+type AgentConfig struct {
+	ModelConfigID int64
+	SystemPrompt  string
+	UserPrompt    string
+	Temperature   float64
+	MaxTokens     int
+	MaxIterations int
+	Tools         []AgentTool
+}
+
+// NodeType implements NodeConfig.
+func (*AgentConfig) NodeType() string { return NodeTypeAgent }
+
+// IsKnownNodeType reports whether t is a supported node type.
 func IsKnownNodeType(t string) bool {
 	switch t {
-	case NodeTypeStart, NodeTypeEnd, NodeTypeLLM, NodeTypeCondition, NodeTypeHTTP, NodeTypeKnowledge:
+	case NodeTypeStart, NodeTypeEnd, NodeTypeLLM, NodeTypeCondition, NodeTypeHTTP, NodeTypeKnowledge, NodeTypeAgent:
 		return true
 	default:
 		return false
@@ -241,7 +279,7 @@ func IsValidEdgeID(id string) bool {
 // NodeAllowsRetry reports whether the node type supports retry configuration.
 func NodeAllowsRetry(t string) bool {
 	switch t {
-	case NodeTypeLLM, NodeTypeHTTP, NodeTypeKnowledge:
+	case NodeTypeLLM, NodeTypeHTTP, NodeTypeKnowledge, NodeTypeAgent:
 		return true
 	default:
 		return false
@@ -259,6 +297,8 @@ func DefaultTimeoutMs(t string) int {
 		return 120000
 	case NodeTypeKnowledge:
 		return 30000
+	case NodeTypeAgent:
+		return 180000
 	default:
 		return 5000
 	}
@@ -279,6 +319,8 @@ func DefaultNodeName(t string) string {
 		return "HTTP 请求"
 	case NodeTypeKnowledge:
 		return "知识库检索"
+	case NodeTypeAgent:
+		return "Agent 工具调用"
 	default:
 		return t
 	}

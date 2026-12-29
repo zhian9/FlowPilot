@@ -22,15 +22,19 @@ var (
 	retryKeys    = keySet("maxAttempts", "backoffMs")
 	edgeKeys     = keySet("id", "source", "sourceHandle", "target", "targetHandle")
 
-	startConfigKeys     = keySet("inputs")
-	startInputKeys      = keySet("name", "type", "required", "default", "description")
-	endConfigKeys       = keySet("outputs")
-	endOutputKeys       = keySet("name", "value")
-	llmConfigKeys       = keySet("modelConfigId", "systemPrompt", "userPrompt", "temperature", "maxTokens")
-	conditionConfigKeys = keySet("expression")
-	httpConfigKeys      = keySet("method", "url", "headers", "query", "bodyType", "body", "failOnHttpError")
-	httpKVKeys          = keySet("key", "value")
-	knowledgeConfigKeys = keySet("knowledgeBaseId", "query", "topK", "scoreThreshold")
+	startConfigKeys        = keySet("inputs")
+	startInputKeys         = keySet("name", "type", "required", "default", "description")
+	endConfigKeys          = keySet("outputs")
+	endOutputKeys          = keySet("name", "value")
+	llmConfigKeys          = keySet("modelConfigId", "systemPrompt", "userPrompt", "temperature", "maxTokens")
+	conditionConfigKeys    = keySet("expression")
+	httpConfigKeys         = keySet("method", "url", "headers", "query", "bodyType", "body", "failOnHttpError")
+	httpKVKeys             = keySet("key", "value")
+	knowledgeConfigKeys    = keySet("knowledgeBaseId", "query", "topK", "scoreThreshold")
+	agentConfigKeys        = keySet("modelConfigId", "systemPrompt", "userPrompt", "temperature", "maxTokens", "maxIterations", "tools")
+	agentToolCommonKeys    = keySet("type", "name", "description")
+	agentKnowledgeToolKeys = keySet("type", "name", "description", "knowledgeBaseId", "topK", "scoreThreshold")
+	agentHTTPToolKeys      = keySet("type", "name", "description", "method", "url", "headers", "query", "bodyType", "body", "failOnHttpError")
 )
 
 func keySet(keys ...string) map[string]struct{} {
@@ -296,6 +300,8 @@ func (s *parseState) parseConfig(node Node, path string, obj map[string]json.Raw
 		return s.parseHTTPConfig(node.ID, path, obj)
 	case NodeTypeKnowledge:
 		return s.parseKnowledgeConfig(node.ID, path, obj)
+	case NodeTypeAgent:
+		return s.parseAgentConfig(node.ID, path, obj)
 	default:
 		return nil
 	}
@@ -496,6 +502,14 @@ func (s *parseState) parseConditionConfig(nodeID, path string, obj map[string]js
 
 func (s *parseState) parseHTTPConfig(nodeID, path string, obj map[string]json.RawMessage) *HTTPConfig {
 	s.checkUnknown(obj, httpConfigKeys, path, nodeID, "", CodeInvalidConfig)
+	return s.parseHTTPConfigFields(nodeID, path, obj)
+}
+
+// parseHTTPConfigFields parses the http config fields without checking
+// unknown keys; callers check the allowed key set (http node or agent http
+// tool). It applies the same defaults and validation as a standalone http
+// node.
+func (s *parseState) parseHTTPConfigFields(nodeID, path string, obj map[string]json.RawMessage) *HTTPConfig {
 	cfg := &HTTPConfig{BodyType: BodyTypeNone, FailOnHTTPError: true}
 
 	if r, ok := obj["method"]; !ok {
@@ -660,6 +674,166 @@ func (s *parseState) parseKnowledgeConfig(nodeID, path string, obj map[string]js
 		}
 	}
 	return cfg
+}
+
+func (s *parseState) parseAgentConfig(nodeID, path string, obj map[string]json.RawMessage) *AgentConfig {
+	s.checkUnknown(obj, agentConfigKeys, path, nodeID, "", CodeInvalidConfig)
+	cfg := &AgentConfig{Temperature: 0.7, MaxTokens: 1024, MaxIterations: 5, Tools: []AgentTool{}}
+
+	if r, ok := obj["modelConfigId"]; !ok {
+		s.add(CodeInvalidConfig, nodeID, "", path+".modelConfigId", "缺少 modelConfigId")
+	} else {
+		var id int64
+		if err := json.Unmarshal(r, &id); err != nil {
+			s.add(CodeInvalidConfig, nodeID, "", path+".modelConfigId", "modelConfigId 必须是整数")
+		} else if id <= 0 {
+			s.add(CodeInvalidConfig, nodeID, "", path+".modelConfigId", "modelConfigId 必须为正整数")
+		} else {
+			cfg.ModelConfigID = id
+		}
+	}
+
+	if r, ok := obj["systemPrompt"]; ok && !IsJSONNull(r) {
+		if err := json.Unmarshal(r, &cfg.SystemPrompt); err != nil {
+			s.add(CodeInvalidConfig, nodeID, "", path+".systemPrompt", "systemPrompt 必须是字符串")
+		} else if utf8.RuneCountInString(cfg.SystemPrompt) > 8000 {
+			s.add(CodeInvalidConfig, nodeID, "", path+".systemPrompt", "systemPrompt 长度不能超过 8000 个字符")
+		}
+	}
+
+	if r, ok := obj["userPrompt"]; !ok {
+		s.add(CodeInvalidConfig, nodeID, "", path+".userPrompt", "缺少 userPrompt")
+	} else if err := json.Unmarshal(r, &cfg.UserPrompt); err != nil {
+		s.add(CodeInvalidConfig, nodeID, "", path+".userPrompt", "userPrompt 必须是字符串模板")
+	} else if utf8.RuneCountInString(cfg.UserPrompt) > 8000 {
+		s.add(CodeInvalidConfig, nodeID, "", path+".userPrompt", "userPrompt 长度不能超过 8000 个字符")
+	}
+
+	if r, ok := obj["temperature"]; ok && !IsJSONNull(r) {
+		if err := json.Unmarshal(r, &cfg.Temperature); err != nil {
+			s.add(CodeInvalidConfig, nodeID, "", path+".temperature", "temperature 必须是数字")
+		} else if cfg.Temperature < 0 || cfg.Temperature > 2 {
+			s.add(CodeInvalidConfig, nodeID, "", path+".temperature", "temperature 取值范围为 0～2")
+		}
+	}
+
+	if r, ok := obj["maxTokens"]; ok && !IsJSONNull(r) {
+		var v int
+		if err := json.Unmarshal(r, &v); err != nil {
+			s.add(CodeInvalidConfig, nodeID, "", path+".maxTokens", "maxTokens 必须是整数")
+		} else if v < 1 || v > 8192 {
+			s.add(CodeInvalidConfig, nodeID, "", path+".maxTokens", "maxTokens 取值范围为 1～8192")
+		} else {
+			cfg.MaxTokens = v
+		}
+	}
+
+	if r, ok := obj["maxIterations"]; ok && !IsJSONNull(r) {
+		var v int
+		if err := json.Unmarshal(r, &v); err != nil {
+			s.add(CodeInvalidConfig, nodeID, "", path+".maxIterations", "maxIterations 必须是整数")
+		} else if v < 1 || v > 10 {
+			s.add(CodeInvalidConfig, nodeID, "", path+".maxIterations", "maxIterations 取值范围为 1～10")
+		} else {
+			cfg.MaxIterations = v
+		}
+	}
+
+	if r, ok := obj["tools"]; ok && !IsJSONNull(r) {
+		var items []json.RawMessage
+		if err := json.Unmarshal(r, &items); err != nil || items == nil {
+			s.add(CodeInvalidConfig, nodeID, "", path+".tools", "tools 必须是数组")
+		} else {
+			if len(items) > 5 {
+				s.add(CodeInvalidConfig, nodeID, "", path+".tools", "tools 数量不能超过 5")
+			}
+			seen := make(map[string]bool, len(items))
+			for i, item := range items {
+				toolPath := fmt.Sprintf("%s.tools[%d]", path, i)
+				cfg.Tools = append(cfg.Tools, s.parseAgentTool(nodeID, toolPath, item, seen))
+			}
+		}
+	}
+	return cfg
+}
+
+func (s *parseState) parseAgentTool(nodeID, path string, raw json.RawMessage, seen map[string]bool) AgentTool {
+	tool := AgentTool{}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
+		s.add(CodeInvalidConfig, nodeID, "", path, "工具定义必须是对象")
+		return tool
+	}
+
+	if r, ok := obj["name"]; !ok {
+		s.add(CodeInvalidConfig, nodeID, "", path+".name", "缺少工具名称 name")
+	} else if err := json.Unmarshal(r, &tool.Name); err != nil {
+		s.add(CodeInvalidConfig, nodeID, "", path+".name", "name 必须是字符串")
+	} else if !inputNamePattern.MatchString(tool.Name) {
+		s.add(CodeInvalidConfig, nodeID, "", path+".name", "工具名称需匹配 ^[a-zA-Z_][a-zA-Z0-9_]{0,31}$")
+	} else if seen[tool.Name] {
+		s.add(CodeInvalidConfig, nodeID, "", path+".name", fmt.Sprintf("工具名称 %s 重复", tool.Name))
+	} else {
+		seen[tool.Name] = true
+	}
+
+	if r, ok := obj["description"]; !ok {
+		s.add(CodeInvalidConfig, nodeID, "", path+".description", "缺少工具描述 description")
+	} else if err := json.Unmarshal(r, &tool.Description); err != nil {
+		s.add(CodeInvalidConfig, nodeID, "", path+".description", "description 必须是字符串")
+	} else if n := utf8.RuneCountInString(tool.Description); n < 1 || n > 200 {
+		s.add(CodeInvalidConfig, nodeID, "", path+".description", "description 长度需为 1～200 个字符")
+	}
+
+	if r, ok := obj["type"]; !ok {
+		s.add(CodeInvalidConfig, nodeID, "", path+".type", "缺少工具类型 type")
+	} else if err := json.Unmarshal(r, &tool.Type); err != nil {
+		s.add(CodeInvalidConfig, nodeID, "", path+".type", "type 必须是字符串")
+	} else if tool.Type != AgentToolTypeKnowledge && tool.Type != AgentToolTypeHTTP {
+		s.add(CodeInvalidConfig, nodeID, "", path+".type", "type 必须为 knowledge 或 http")
+	}
+
+	switch tool.Type {
+	case AgentToolTypeKnowledge:
+		s.checkUnknown(obj, agentKnowledgeToolKeys, path, nodeID, "", CodeInvalidConfig)
+		kt := &AgentKnowledgeTool{TopK: 4, ScoreThreshold: 0}
+		if r, ok := obj["knowledgeBaseId"]; !ok {
+			s.add(CodeInvalidConfig, nodeID, "", path+".knowledgeBaseId", "缺少 knowledgeBaseId")
+		} else {
+			var id int64
+			if err := json.Unmarshal(r, &id); err != nil {
+				s.add(CodeInvalidConfig, nodeID, "", path+".knowledgeBaseId", "knowledgeBaseId 必须是整数")
+			} else if id <= 0 {
+				s.add(CodeInvalidConfig, nodeID, "", path+".knowledgeBaseId", "knowledgeBaseId 必须为正整数")
+			} else {
+				kt.KnowledgeBaseID = id
+			}
+		}
+		if r, ok := obj["topK"]; ok && !IsJSONNull(r) {
+			var v int
+			if err := json.Unmarshal(r, &v); err != nil {
+				s.add(CodeInvalidConfig, nodeID, "", path+".topK", "topK 必须是整数")
+			} else if v < 1 || v > 10 {
+				s.add(CodeInvalidConfig, nodeID, "", path+".topK", "topK 取值范围为 1～10")
+			} else {
+				kt.TopK = v
+			}
+		}
+		if r, ok := obj["scoreThreshold"]; ok && !IsJSONNull(r) {
+			if err := json.Unmarshal(r, &kt.ScoreThreshold); err != nil {
+				s.add(CodeInvalidConfig, nodeID, "", path+".scoreThreshold", "scoreThreshold 必须是数字")
+			} else if kt.ScoreThreshold < 0 || kt.ScoreThreshold > 1 {
+				s.add(CodeInvalidConfig, nodeID, "", path+".scoreThreshold", "scoreThreshold 取值范围为 0～1")
+			}
+		}
+		tool.Knowledge = kt
+	case AgentToolTypeHTTP:
+		s.checkUnknown(obj, agentHTTPToolKeys, path, nodeID, "", CodeInvalidConfig)
+		tool.HTTP = s.parseHTTPConfigFields(nodeID, path, obj)
+	default:
+		s.checkUnknown(obj, agentToolCommonKeys, path, nodeID, "", CodeInvalidConfig)
+	}
+	return tool
 }
 
 func (s *parseState) parseEdge(index int, raw json.RawMessage) Edge {

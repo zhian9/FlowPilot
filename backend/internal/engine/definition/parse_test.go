@@ -110,6 +110,7 @@ func TestParseDefaultsForAllNodeTypes(t *testing.T) {
 				"config": map[string]any{"modelConfigId": 1, "userPrompt": "hi"}},
 			map[string]any{"id": "h", "type": "http", "config": map[string]any{"method": "GET", "url": "https://example.com"}},
 			map[string]any{"id": "k", "type": "knowledge", "config": map[string]any{"knowledgeBaseId": 2, "query": "{{ s.q }}"}},
+			map[string]any{"id": "a", "type": "agent", "config": map[string]any{"modelConfigId": 1, "userPrompt": "hi"}},
 			map[string]any{"id": "c", "type": "condition", "config": map[string]any{"expression": map[string]any{
 				"type": "group", "logic": "and", "conditions": []any{map[string]any{
 					"type": "condition", "left": "{{ s.q }}", "operator": "is_empty",
@@ -156,6 +157,17 @@ func TestParseDefaultsForAllNodeTypes(t *testing.T) {
 	kcfg := kn.Config.(*KnowledgeConfig)
 	if kcfg.TopK != 4 || kcfg.ScoreThreshold != 0 || kcfg.Query != "{{ s.q }}" {
 		t.Errorf("knowledge config = %+v", kcfg)
+	}
+
+	agnt := byID["a"]
+	if agnt.Name != "Agent 工具调用" || agnt.TimeoutMs != 180000 || agnt.Retry != (Retry{MaxAttempts: 1, BackoffMs: 500}) {
+		t.Errorf("agent node = %+v", agnt)
+	}
+	acfg := agnt.Config.(*AgentConfig)
+	if acfg.ModelConfigID != 1 || acfg.UserPrompt != "hi" || acfg.SystemPrompt != "" ||
+		acfg.Temperature != 0.7 || acfg.MaxTokens != 1024 || acfg.MaxIterations != 5 ||
+		len(acfg.Tools) != 0 {
+		t.Errorf("agent config = %+v", acfg)
 	}
 
 	cond := byID["c"]
@@ -443,16 +455,215 @@ func manyKeyValues(n int) []any {
 
 func TestParseUnknownNodeTypeHasNoParseErrors(t *testing.T) {
 	t.Parallel()
-	raw := oneNodeDef(t, map[string]any{"id": "a", "type": "agent", "config": map[string]any{"model": "x"}})
+	raw := oneNodeDef(t, map[string]any{"id": "a", "type": "human_approval", "config": map[string]any{"model": "x"}})
 	def, errs := Parse(raw)
 	if len(errs) != 0 {
 		t.Errorf("Parse() errors = %+v, want none (validator reports UNKNOWN_NODE_TYPE)", errs)
 	}
-	if def.Nodes[0].Type != "agent" || def.Nodes[0].ConfigValid || def.Nodes[0].Config != nil {
+	if def.Nodes[0].Type != "human_approval" || def.Nodes[0].ConfigValid || def.Nodes[0].Config != nil {
 		t.Errorf("node = %+v", def.Nodes[0])
 	}
-	if def.Nodes[0].TimeoutMs != 5000 || def.Nodes[0].Name != "agent" {
+	if def.Nodes[0].TimeoutMs != 5000 || def.Nodes[0].Name != "human_approval" {
 		t.Errorf("defaults for unknown type: %+v", def.Nodes[0])
+	}
+}
+
+func agentNode(config map[string]any) map[string]any {
+	return map[string]any{"id": "a", "type": "agent", "config": config}
+}
+
+func TestParseAgentConfig(t *testing.T) {
+	t.Parallel()
+	raw := oneNodeDef(t, agentNode(map[string]any{
+		"modelConfigId": 3,
+		"systemPrompt":  "sys {{ s.q }}",
+		"userPrompt":    "{{ s.q }}",
+		"temperature":   0.3,
+		"maxTokens":     256,
+		"maxIterations": 7,
+		"tools": []any{
+			map[string]any{
+				"type": "knowledge", "name": "search_policy",
+				"description": "检索政策", "knowledgeBaseId": 9,
+			},
+			map[string]any{
+				"type": "http", "name": "query_order",
+				"description": "查询订单", "method": "GET",
+				"url":      "https://api.example.com/orders/{{ s.q }}",
+				"query":    []any{map[string]any{"key": "orderId", "value": "{{ s.q }}"}},
+				"bodyType": "none",
+			},
+		},
+	}))
+	raw = marshal(t, map[string]any{
+		"schemaVersion": 1,
+		"nodes": []any{
+			map[string]any{"id": "a", "type": "agent", "retry": map[string]any{"maxAttempts": 2, "backoffMs": 1000}, "config": map[string]any{
+				"modelConfigId": 3,
+				"systemPrompt":  "sys {{ s.q }}",
+				"userPrompt":    "{{ s.q }}",
+				"temperature":   0.3,
+				"maxTokens":     256,
+				"maxIterations": 7,
+				"tools": []any{
+					map[string]any{
+						"type": "knowledge", "name": "search_policy",
+						"description": "检索政策", "knowledgeBaseId": 9,
+					},
+					map[string]any{
+						"type": "http", "name": "query_order",
+						"description": "查询订单", "method": "GET",
+						"url":      "https://api.example.com/orders/{{ s.q }}",
+						"query":    []any{map[string]any{"key": "orderId", "value": "{{ s.q }}"}},
+						"bodyType": "none",
+					},
+				},
+			}},
+		},
+		"edges": []any{},
+	})
+	def, errs := Parse(raw)
+	if len(errs) != 0 {
+		t.Fatalf("Parse() errors = %+v", errs)
+	}
+	if def.Nodes[0].Retry != (Retry{MaxAttempts: 2, BackoffMs: 1000}) {
+		t.Errorf("agent retry = %+v", def.Nodes[0].Retry)
+	}
+	cfg := def.Nodes[0].Config.(*AgentConfig)
+	if cfg.ModelConfigID != 3 || cfg.SystemPrompt != "sys {{ s.q }}" || cfg.UserPrompt != "{{ s.q }}" ||
+		cfg.Temperature != 0.3 || cfg.MaxTokens != 256 || cfg.MaxIterations != 7 || len(cfg.Tools) != 2 {
+		t.Fatalf("agent config = %+v", cfg)
+	}
+	kn := cfg.Tools[0]
+	if kn.Type != AgentToolTypeKnowledge || kn.Name != "search_policy" || kn.Description != "检索政策" ||
+		kn.Knowledge == nil || kn.Knowledge.KnowledgeBaseID != 9 || kn.Knowledge.TopK != 4 || kn.Knowledge.ScoreThreshold != 0 ||
+		kn.HTTP != nil {
+		t.Errorf("knowledge tool = %+v", kn)
+	}
+	ht := cfg.Tools[1]
+	if ht.Type != AgentToolTypeHTTP || ht.Name != "query_order" || ht.Description != "查询订单" || ht.HTTP == nil ||
+		ht.HTTP.Method != "GET" || ht.HTTP.URL != "https://api.example.com/orders/{{ s.q }}" ||
+		ht.HTTP.BodyType != BodyTypeNone || !ht.HTTP.FailOnHTTPError || len(ht.HTTP.Query) != 1 {
+		t.Errorf("http tool = %+v", ht)
+	}
+}
+
+func TestParseAgentConfigErrors(t *testing.T) {
+	t.Parallel()
+	validConfig := func() map[string]any {
+		return map[string]any{"modelConfigId": 1, "userPrompt": "hi"}
+	}
+	validTool := func(toolType string) map[string]any {
+		if toolType == "knowledge" {
+			return map[string]any{"type": "knowledge", "name": "kb", "description": "d", "knowledgeBaseId": 1}
+		}
+		return map[string]any{"type": "http", "name": "h", "description": "d", "method": "GET", "url": "https://example.com"}
+	}
+	tests := []struct {
+		name    string
+		cfg     map[string]any
+		pathSub string
+	}{
+		{name: "missing modelConfigId", cfg: map[string]any{"userPrompt": "hi"}, pathSub: "modelConfigId"},
+		{name: "zero modelConfigId", cfg: map[string]any{"modelConfigId": 0, "userPrompt": "hi"}, pathSub: "modelConfigId"},
+		{name: "missing userPrompt", cfg: map[string]any{"modelConfigId": 1}, pathSub: "userPrompt"},
+		{name: "userPrompt wrong type", cfg: map[string]any{"modelConfigId": 1, "userPrompt": 5}, pathSub: "userPrompt"},
+		{name: "userPrompt too long", cfg: map[string]any{"modelConfigId": 1, "userPrompt": strings.Repeat("a", 8001)}, pathSub: "userPrompt"},
+		{name: "systemPrompt too long", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "systemPrompt": strings.Repeat("a", 8001)}, pathSub: "systemPrompt"},
+		{name: "temperature negative", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "temperature": -0.1}, pathSub: "temperature"},
+		{name: "temperature too high", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "temperature": 2.1}, pathSub: "temperature"},
+		{name: "temperature wrong type", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "temperature": "0.5"}, pathSub: "temperature"},
+		{name: "maxTokens zero", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "maxTokens": 0}, pathSub: "maxTokens"},
+		{name: "maxTokens too high", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "maxTokens": 8193}, pathSub: "maxTokens"},
+		{name: "maxTokens wrong type", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "maxTokens": "1"}, pathSub: "maxTokens"},
+		{name: "maxIterations zero", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "maxIterations": 0}, pathSub: "maxIterations"},
+		{name: "maxIterations too high", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "maxIterations": 11}, pathSub: "maxIterations"},
+		{name: "maxIterations wrong type", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "maxIterations": 1.5}, pathSub: "maxIterations"},
+		{name: "tools not array", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "tools": map[string]any{}}, pathSub: "tools"},
+		{name: "too many tools", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "tools": []any{
+			validTool("http"), validTool("http"), validTool("http"), validTool("http"), validTool("http"), validTool("http"),
+		}}, pathSub: "tools"},
+		{name: "tool not object", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "tools": []any{1}}, pathSub: "tools[0]"},
+		{name: "tool missing name", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "tools": []any{
+			map[string]any{"type": "knowledge", "description": "d", "knowledgeBaseId": 1},
+		}}, pathSub: "tools[0].name"},
+		{name: "tool invalid name", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "tools": []any{
+			map[string]any{"type": "knowledge", "name": "bad-name", "description": "d", "knowledgeBaseId": 1},
+		}}, pathSub: "tools[0].name"},
+		{name: "tool duplicate name", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "tools": []any{
+			validTool("knowledge"), validTool("knowledge"),
+		}}, pathSub: "tools[1].name"},
+		{name: "tool missing description", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "tools": []any{
+			map[string]any{"type": "knowledge", "name": "kb", "knowledgeBaseId": 1},
+		}}, pathSub: "tools[0].description"},
+		{name: "tool empty description", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "tools": []any{
+			map[string]any{"type": "knowledge", "name": "kb", "description": "", "knowledgeBaseId": 1},
+		}}, pathSub: "tools[0].description"},
+		{name: "tool long description", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "tools": []any{
+			map[string]any{"type": "knowledge", "name": "kb", "description": strings.Repeat("a", 201), "knowledgeBaseId": 1},
+		}}, pathSub: "tools[0].description"},
+		{name: "tool missing type", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "tools": []any{
+			map[string]any{"name": "t", "description": "d"},
+		}}, pathSub: "tools[0].type"},
+		{name: "tool unknown type", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "tools": []any{
+			map[string]any{"type": "code", "name": "t", "description": "d"},
+		}}, pathSub: "tools[0].type"},
+		{name: "unknown agent config field", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "foo": 1}, pathSub: "config.foo"},
+		{name: "knowledge missing kb id", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "tools": []any{
+			map[string]any{"type": "knowledge", "name": "kb", "description": "d"},
+		}}, pathSub: "tools[0].knowledgeBaseId"},
+		{name: "knowledge zero kb id", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "tools": []any{
+			map[string]any{"type": "knowledge", "name": "kb", "description": "d", "knowledgeBaseId": 0},
+		}}, pathSub: "tools[0].knowledgeBaseId"},
+		{name: "knowledge topK low", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "tools": []any{
+			map[string]any{"type": "knowledge", "name": "kb", "description": "d", "knowledgeBaseId": 1, "topK": 0},
+		}}, pathSub: "tools[0].topK"},
+		{name: "knowledge topK high", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "tools": []any{
+			map[string]any{"type": "knowledge", "name": "kb", "description": "d", "knowledgeBaseId": 1, "topK": 11},
+		}}, pathSub: "tools[0].topK"},
+		{name: "knowledge threshold low", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "tools": []any{
+			map[string]any{"type": "knowledge", "name": "kb", "description": "d", "knowledgeBaseId": 1, "scoreThreshold": -0.1},
+		}}, pathSub: "tools[0].scoreThreshold"},
+		{name: "knowledge threshold high", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "tools": []any{
+			map[string]any{"type": "knowledge", "name": "kb", "description": "d", "knowledgeBaseId": 1, "scoreThreshold": 1.1},
+		}}, pathSub: "tools[0].scoreThreshold"},
+		{name: "knowledge unknown field", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "tools": []any{
+			map[string]any{"type": "knowledge", "name": "kb", "description": "d", "knowledgeBaseId": 1, "url": "x"},
+		}}, pathSub: "tools[0].url"},
+		{name: "http missing method", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "tools": []any{
+			map[string]any{"type": "http", "name": "h", "description": "d", "url": "https://example.com"},
+		}}, pathSub: "tools[0].method"},
+		{name: "http invalid method", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "tools": []any{
+			map[string]any{"type": "http", "name": "h", "description": "d", "method": "OPTIONS", "url": "https://example.com"},
+		}}, pathSub: "tools[0].method"},
+		{name: "http missing url", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "tools": []any{
+			map[string]any{"type": "http", "name": "h", "description": "d", "method": "GET"},
+		}}, pathSub: "tools[0].url"},
+		{name: "http body with none", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "tools": []any{
+			map[string]any{"type": "http", "name": "h", "description": "d", "method": "POST", "url": "https://example.com", "body": "x"},
+		}}, pathSub: "tools[0].body"},
+		{name: "http forbidden header", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "tools": []any{
+			map[string]any{"type": "http", "name": "h", "description": "d", "method": "GET", "url": "https://example.com",
+				"headers": []any{map[string]any{"key": "Host", "value": "x"}}},
+		}}, pathSub: "tools[0].headers[0].key"},
+		{name: "http unknown field", cfg: map[string]any{"modelConfigId": 1, "userPrompt": "hi", "tools": []any{
+			map[string]any{"type": "http", "name": "h", "description": "d", "method": "GET", "url": "https://example.com", "knowledgeBaseId": 1},
+		}}, pathSub: "tools[0].knowledgeBaseId"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, errs := Parse(oneNodeDef(t, agentNode(tt.cfg)))
+			if !hasErr(errs, CodeInvalidConfig, tt.pathSub, "") {
+				t.Errorf("Parse() errors = %+v, want INVALID_CONFIG path containing %q", errs, tt.pathSub)
+			}
+		})
+	}
+	// Explicit nulls fall back to defaults; tools may be omitted/null.
+	cfg := validConfig()
+	cfg["tools"] = nil
+	if _, errs := Parse(oneNodeDef(t, agentNode(cfg))); len(errs) != 0 {
+		t.Errorf("Parse(agent with null tools) errors = %+v, want none", errs)
 	}
 }
 

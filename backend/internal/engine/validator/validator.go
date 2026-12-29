@@ -164,7 +164,7 @@ func (v *validator) validateEdges() {
 			case definition.NodeTypeEnd:
 				v.add(definition.CodeInvalidEndEdge, src.ID, edgeID, base+".source",
 					fmt.Sprintf("end 节点 %s 不能有出边", src.ID))
-			case definition.NodeTypeStart, definition.NodeTypeLLM, definition.NodeTypeHTTP, definition.NodeTypeKnowledge:
+			case definition.NodeTypeStart, definition.NodeTypeLLM, definition.NodeTypeHTTP, definition.NodeTypeKnowledge, definition.NodeTypeAgent:
 				if e.SourceHandle != "out" {
 					v.add(definition.CodeInvalidHandle, src.ID, edgeID, base+".sourceHandle",
 						fmt.Sprintf("节点 %s 的 sourceHandle 必须为 out", src.ID))
@@ -339,30 +339,49 @@ func collectTemplateFields(n *definition.Node, base string) []templateField {
 	case *definition.ConditionConfig:
 		// Handled separately (INVALID_CONDITION) by validateTemplateFieldsForCondition.
 	case *definition.HTTPConfig:
-		add(base+".url", cfg.URL)
-		for j, h := range cfg.Headers {
-			add(fmt.Sprintf("%s.headers[%d].value", base, j), h.Value)
-		}
-		for j, q := range cfg.Query {
-			add(fmt.Sprintf("%s.query[%d].value", base, j), q.Value)
-		}
-		switch cfg.BodyType {
-		case definition.BodyTypeText:
-			add(base+".body", cfg.TextBody)
-		case definition.BodyTypeJSON:
-			var parsed any
-			if err := json.Unmarshal(cfg.BodyRaw, &parsed); err == nil {
-				collectJSONTemplates(base+".body", parsed, &out)
-			}
-		case definition.BodyTypeForm:
-			for j, f := range cfg.Form {
-				add(fmt.Sprintf("%s.body[%d].value", base, j), f.Value)
-			}
-		}
+		collectHTTPConfigTemplates(base, cfg, &out)
 	case *definition.KnowledgeConfig:
 		add(base+".query", cfg.Query)
+	case *definition.AgentConfig:
+		if cfg.SystemPrompt != "" {
+			add(base+".systemPrompt", cfg.SystemPrompt)
+		}
+		add(base+".userPrompt", cfg.UserPrompt)
+		for j, tool := range cfg.Tools {
+			if tool.Type != definition.AgentToolTypeHTTP || tool.HTTP == nil {
+				continue
+			}
+			tp := fmt.Sprintf("%s.tools[%d]", base, j)
+			collectHTTPConfigTemplates(tp, tool.HTTP, &out)
+		}
 	}
 	return out
+}
+
+func collectHTTPConfigTemplates(base string, cfg *definition.HTTPConfig, out *[]templateField) {
+	add := func(path, value string) {
+		*out = append(*out, templateField{path: path, value: value})
+	}
+	add(base+".url", cfg.URL)
+	for j, h := range cfg.Headers {
+		add(fmt.Sprintf("%s.headers[%d].value", base, j), h.Value)
+	}
+	for j, q := range cfg.Query {
+		add(fmt.Sprintf("%s.query[%d].value", base, j), q.Value)
+	}
+	switch cfg.BodyType {
+	case definition.BodyTypeText:
+		add(base+".body", cfg.TextBody)
+	case definition.BodyTypeJSON:
+		var parsed any
+		if err := json.Unmarshal(cfg.BodyRaw, &parsed); err == nil {
+			collectJSONTemplates(base+".body", parsed, out)
+		}
+	case definition.BodyTypeForm:
+		for j, f := range cfg.Form {
+			add(fmt.Sprintf("%s.body[%d].value", base, j), f.Value)
+		}
+	}
 }
 
 func collectJSONTemplates(path string, value any, out *[]templateField) {
@@ -461,6 +480,20 @@ func (v *validator) validateResourceRefs(i int, n *definition.Node, base string)
 		if _, ok := v.ctx.KnowledgeBaseIDs[cfg.KnowledgeBaseID]; !ok {
 			v.add(definition.CodeKnowledgeBaseNotFound, n.ID, "", base+".knowledgeBaseId",
 				fmt.Sprintf("知识库 %d 不存在或不属于当前用户", cfg.KnowledgeBaseID))
+		}
+	case *definition.AgentConfig:
+		if _, ok := v.ctx.ChatModelConfigIDs[cfg.ModelConfigID]; !ok {
+			v.add(definition.CodeModelConfigNotFound, n.ID, "", base+".modelConfigId",
+				fmt.Sprintf("模型配置 %d 不存在或不属于当前用户的 chat 配置", cfg.ModelConfigID))
+		}
+		for j, tool := range cfg.Tools {
+			if tool.Type != definition.AgentToolTypeKnowledge || tool.Knowledge == nil {
+				continue
+			}
+			if _, ok := v.ctx.KnowledgeBaseIDs[tool.Knowledge.KnowledgeBaseID]; !ok {
+				v.add(definition.CodeKnowledgeBaseNotFound, n.ID, "", fmt.Sprintf("%s.tools[%d].knowledgeBaseId", base, j),
+					fmt.Sprintf("知识库 %d 不存在或不属于当前用户", tool.Knowledge.KnowledgeBaseID))
+			}
 		}
 	}
 }

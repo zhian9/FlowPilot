@@ -57,6 +57,21 @@ func httpNode(id, url string) map[string]any {
 	}
 }
 
+func agentNode(id string, modelID int64, prompt string, tools ...any) map[string]any {
+	if tools == nil {
+		tools = []any{}
+	}
+	return map[string]any{
+		"id":   id,
+		"type": "agent",
+		"config": map[string]any{
+			"modelConfigId": modelID,
+			"userPrompt":    prompt,
+			"tools":         tools,
+		},
+	}
+}
+
 func kbNode(id string, kbID int64, query string) map[string]any {
 	return map[string]any{
 		"id":     id,
@@ -289,7 +304,7 @@ func TestValidationNodeAndEdgeCodes(t *testing.T) {
 		}
 	})
 	t.Run("unknown node types", func(t *testing.T) {
-		for _, typ := range []string{"agent", "human_approval", "code", "foo"} {
+		for _, typ := range []string{"human_approval", "code", "foo"} {
 			nodes := []any{
 				startNode("start_1"),
 				map[string]any{"id": "x", "type": typ, "config": map[string]any{}},
@@ -926,4 +941,109 @@ func TestValidationErrorsAreJSONSerializable(t *testing.T) {
 			t.Errorf("error JSON missing %q: %s", field, raw)
 		}
 	}
+}
+
+func TestValidationAgentNode(t *testing.T) {
+	t.Parallel()
+	kbTool := map[string]any{
+		"type": "knowledge", "name": "search_policy", "description": "检索政策",
+		"knowledgeBaseId": 2, "topK": 3, "scoreThreshold": 0.2,
+	}
+	httpTool := map[string]any{
+		"type": "http", "name": "query_order", "description": "查询订单",
+		"method": "POST", "url": "https://api.example.com/orders/{{ start_1.question }}",
+		"headers":  []any{map[string]any{"key": "X-Trace", "value": "{{ run.id }}"}},
+		"query":    []any{map[string]any{"key": "q", "value": "{{ start_1.question }}"}},
+		"bodyType": "json",
+		"body":     map[string]any{"q": "{{ start_1.question }}", "n": 1},
+	}
+	ctx := ValidateContext{
+		ChatModelConfigIDs: map[int64]struct{}{1: {}},
+		KnowledgeBaseIDs:   map[int64]struct{}{2: {}},
+	}
+
+	t.Run("valid agent with tools and templates", func(t *testing.T) {
+		agent := agentNode("agent_1", 1, "{{ start_1.question }}", kbTool, httpTool)
+		agent["config"].(map[string]any)["systemPrompt"] = "你是助手 {{ start_1.question }}"
+		nodes := []any{startNode("start_1"), agent, endNode("end_1", "{{ agent_1.text }}")}
+		edges := []any{edge("e1", "start_1", "out", "agent_1"), edge("e2", "agent_1", "out", "end_1")}
+		errs := validateNodes(t, nodes, edges, ctx)
+		if len(errs) != 0 {
+			t.Errorf("errs = %+v, want none", errs)
+		}
+	})
+
+	t.Run("model config not found", func(t *testing.T) {
+		nodes := []any{startNode("start_1"), agentNode("agent_1", 99, "{{ start_1.question }}"), endNode("end_1", "{{ agent_1.text }}")}
+		edges := []any{edge("e1", "start_1", "out", "agent_1"), edge("e2", "agent_1", "out", "end_1")}
+		errs := validateNodes(t, nodes, edges, ctx)
+		if e := findCodeFor(errs, definition.CodeModelConfigNotFound, "agent_1"); e == nil || !strings.Contains(e.Path, "modelConfigId") {
+			t.Errorf("errs = %+v, want MODEL_CONFIG_NOT_FOUND on agent_1.modelConfigId", errs)
+		}
+	})
+
+	t.Run("knowledge tool base not found", func(t *testing.T) {
+		badTool := map[string]any{"type": "knowledge", "name": "kb", "description": "d", "knowledgeBaseId": 77}
+		nodes := []any{startNode("start_1"), agentNode("agent_1", 1, "{{ start_1.question }}", badTool), endNode("end_1", "{{ agent_1.text }}")}
+		edges := []any{edge("e1", "start_1", "out", "agent_1"), edge("e2", "agent_1", "out", "end_1")}
+		errs := validateNodes(t, nodes, edges, ctx)
+		if e := findCodeFor(errs, definition.CodeKnowledgeBaseNotFound, "agent_1"); e == nil || !strings.Contains(e.Path, "tools[0].knowledgeBaseId") {
+			t.Errorf("errs = %+v, want KNOWLEDGE_BASE_NOT_FOUND on tools[0].knowledgeBaseId", errs)
+		}
+	})
+
+	t.Run("template syntax in prompts and http tool", func(t *testing.T) {
+		badHTTP := map[string]any{
+			"type": "http", "name": "h", "description": "d", "method": "POST",
+			"url":      "https://example.com/{{ broken1",
+			"headers":  []any{map[string]any{"key": "X-A", "value": "{{ broken2"}},
+			"query":    []any{map[string]any{"key": "q", "value": "{{ broken3"}},
+			"bodyType": "json",
+			"body":     map[string]any{"nested": []any{"{{ broken4"}},
+		}
+		agent := agentNode("agent_1", 1, "{{ broken0", badHTTP)
+		agent["config"].(map[string]any)["systemPrompt"] = "{{ broken5"
+		nodes := []any{startNode("start_1"), agent, endNode("end_1", "{{ start_1.question }}")}
+		edges := []any{edge("e1", "start_1", "out", "agent_1"), edge("e2", "agent_1", "out", "end_1")}
+		errs := validateNodes(t, nodes, edges, ctx)
+		for _, path := range []string{"systemPrompt", "userPrompt", "tools[0].url", "tools[0].headers[0].value", "tools[0].query[0].value", "tools[0].body.nested[0]"} {
+			if !hasCodeWithPath(errs, definition.CodeTemplateSyntax, path, "") {
+				t.Errorf("errs = %+v, want TEMPLATE_SYNTAX at %s", errs, path)
+			}
+		}
+	})
+
+	t.Run("non ancestor refs in prompts and http tool", func(t *testing.T) {
+		agent := agentNode("agent_1", 1, "{{ llm_1.text }}", map[string]any{
+			"type": "http", "name": "h", "description": "d", "method": "GET",
+			"url": "https://example.com/{{ llm_1.text }}",
+		})
+		nodes := []any{
+			startNode("start_1"),
+			llmNode("llm_1", 1, "{{ start_1.question }}"),
+			agent,
+			endNode("end_1", "{{ start_1.question }}"),
+		}
+		edges := []any{
+			edge("e1", "start_1", "out", "llm_1"),
+			edge("e2", "llm_1", "out", "end_1"),
+			edge("e3", "start_1", "out", "agent_1"),
+			edge("e4", "agent_1", "out", "end_1"),
+		}
+		errs := validateNodes(t, nodes, edges, ctx)
+		if countCode(errs, definition.CodeNonAncestorRef) != 2 {
+			t.Errorf("errs = %+v, want 2 NON_ANCESTOR_REF", errs)
+		}
+	})
+
+	t.Run("agent source handle must be out", func(t *testing.T) {
+		nodes := []any{startNode("start_1"), agentNode("agent_1", 1, "{{ start_1.question }}"), endNode("end_1", "{{ start_1.question }}")}
+		edges := []any{edge("e1", "start_1", "out", "agent_1"), map[string]any{
+			"id": "e2", "source": "agent_1", "sourceHandle": "true", "target": "end_1", "targetHandle": "in",
+		}}
+		errs := validateNodes(t, nodes, edges, ctx)
+		if e := findCodeFor(errs, definition.CodeInvalidHandle, "agent_1"); e == nil {
+			t.Errorf("errs = %+v, want INVALID_HANDLE for agent_1", errs)
+		}
+	})
 }

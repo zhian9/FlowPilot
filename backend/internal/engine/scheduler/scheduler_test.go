@@ -1393,3 +1393,34 @@ func TestRunInvalidOptions(t *testing.T) {
 		t.Error("Run(no registry) error = nil")
 	}
 }
+
+func TestSchedulerPassesTriggeredByToExecutor(t *testing.T) {
+	t.Parallel()
+	var gotTriggeredBy atomic.Int64
+	gotTriggeredBy.Store(-1)
+	var gotOwnerID atomic.Int64
+	reg := testRegistry(t, &fakeExecutor{nodeType: definition.NodeTypeHTTP, fn: func(_ context.Context, req engine.NodeRequest) (engine.NodeResult, error) {
+		gotTriggeredBy.Store(req.TriggeredBy)
+		gotOwnerID.Store(req.OwnerID)
+		return engine.NodeResult{Output: map[string]any{"body": "ok"}}, nil
+	}})
+	d := def(
+		[]definition.Node{
+			dStart("start_1"),
+			dNode("http_1", definition.NodeTypeHTTP, &definition.HTTPConfig{}, 5000, retry1()),
+			dEnd("end_1", definition.EndOutput{Name: "r", Value: "{{ http_1.body }}"}),
+		},
+		dEdge("e1", "start_1", "out", "http_1"),
+		dEdge("e2", "http_1", "out", "end_1"),
+	)
+	obs := newFakeObserver()
+	opts := baseOpts(reg, obs, newFakeClock(), d)
+	opts.OwnerID = 77
+	opts.TriggeredBy = 9
+	if _, err := Run(context.Background(), opts); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if gotTriggeredBy.Load() != 9 || gotOwnerID.Load() != 77 {
+		t.Errorf("NodeRequest TriggeredBy/OwnerID = %d/%d, want 9/77", gotTriggeredBy.Load(), gotOwnerID.Load())
+	}
+}

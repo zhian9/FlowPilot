@@ -10,14 +10,15 @@ import (
 // Known node types in schemaVersion 1 (agent added in v2, see
 // docs/workflow-engine.md 4.7).
 const (
-	NodeTypeStart     = "start"
-	NodeTypeEnd       = "end"
-	NodeTypeLLM       = "llm"
-	NodeTypeCondition = "condition"
-	NodeTypeHTTP      = "http"
-	NodeTypeKnowledge = "knowledge"
-	NodeTypeAgent     = "agent"
-	NodeTypeJSONParse = "json_parse"
+	NodeTypeStart         = "start"
+	NodeTypeEnd           = "end"
+	NodeTypeLLM           = "llm"
+	NodeTypeCondition     = "condition"
+	NodeTypeHTTP          = "http"
+	NodeTypeKnowledge     = "knowledge"
+	NodeTypeAgent         = "agent"
+	NodeTypeJSONParse     = "json_parse"
+	NodeTypeHumanApproval = "human_approval"
 )
 
 // Reserved node IDs and template roots.
@@ -262,10 +263,19 @@ type JSONParseConfig struct {
 // NodeType implements NodeConfig.
 func (*JSONParseConfig) NodeType() string { return NodeTypeJSONParse }
 
+// HumanApprovalConfig is the typed config of a human_approval node.
+type HumanApprovalConfig struct {
+	Title       string
+	Description string
+}
+
+// NodeType implements NodeConfig.
+func (*HumanApprovalConfig) NodeType() string { return NodeTypeHumanApproval }
+
 // IsKnownNodeType reports whether t is a supported node type.
 func IsKnownNodeType(t string) bool {
 	switch t {
-	case NodeTypeStart, NodeTypeEnd, NodeTypeLLM, NodeTypeCondition, NodeTypeHTTP, NodeTypeKnowledge, NodeTypeAgent, NodeTypeJSONParse:
+	case NodeTypeStart, NodeTypeEnd, NodeTypeLLM, NodeTypeCondition, NodeTypeHTTP, NodeTypeKnowledge, NodeTypeAgent, NodeTypeJSONParse, NodeTypeHumanApproval:
 		return true
 	default:
 		return false
@@ -309,6 +319,8 @@ func DefaultTimeoutMs(t string) int {
 		return 30000
 	case NodeTypeAgent:
 		return 180000
+	case NodeTypeHumanApproval:
+		return 300000
 	default:
 		return 5000
 	}
@@ -333,6 +345,8 @@ func DefaultNodeName(t string) string {
 		return "Agent 工具调用"
 	case NodeTypeJSONParse:
 		return "JSON 解析"
+	case NodeTypeHumanApproval:
+		return "人工审批"
 	default:
 		return t
 	}

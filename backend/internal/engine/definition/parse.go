@@ -23,20 +23,21 @@ var (
 	retryKeys    = keySet("maxAttempts", "backoffMs")
 	edgeKeys     = keySet("id", "source", "sourceHandle", "target", "targetHandle")
 
-	startConfigKeys        = keySet("inputs")
-	startInputKeys         = keySet("name", "type", "required", "default", "description")
-	endConfigKeys          = keySet("outputs")
-	endOutputKeys          = keySet("name", "value")
-	llmConfigKeys          = keySet("modelConfigId", "systemPrompt", "userPrompt", "temperature", "maxTokens")
-	conditionConfigKeys    = keySet("expression")
-	httpConfigKeys         = keySet("method", "url", "headers", "query", "bodyType", "body", "failOnHttpError")
-	httpKVKeys             = keySet("key", "value")
-	knowledgeConfigKeys    = keySet("knowledgeBaseId", "query", "topK", "scoreThreshold")
-	agentConfigKeys        = keySet("modelConfigId", "systemPrompt", "userPrompt", "temperature", "maxTokens", "maxIterations", "tools")
-	agentToolCommonKeys    = keySet("type", "name", "description")
-	agentKnowledgeToolKeys = keySet("type", "name", "description", "knowledgeBaseId", "topK", "scoreThreshold")
-	agentHTTPToolKeys      = keySet("type", "name", "description", "method", "url", "headers", "query", "bodyType", "body", "failOnHttpError")
-	jsonParseConfigKeys    = keySet("input", "path")
+	startConfigKeys         = keySet("inputs")
+	startInputKeys          = keySet("name", "type", "required", "default", "description")
+	endConfigKeys           = keySet("outputs")
+	endOutputKeys           = keySet("name", "value")
+	llmConfigKeys           = keySet("modelConfigId", "systemPrompt", "userPrompt", "temperature", "maxTokens")
+	conditionConfigKeys     = keySet("expression")
+	httpConfigKeys          = keySet("method", "url", "headers", "query", "bodyType", "body", "failOnHttpError")
+	httpKVKeys              = keySet("key", "value")
+	knowledgeConfigKeys     = keySet("knowledgeBaseId", "query", "topK", "scoreThreshold")
+	agentConfigKeys         = keySet("modelConfigId", "systemPrompt", "userPrompt", "temperature", "maxTokens", "maxIterations", "tools")
+	agentToolCommonKeys     = keySet("type", "name", "description")
+	agentKnowledgeToolKeys  = keySet("type", "name", "description", "knowledgeBaseId", "topK", "scoreThreshold")
+	agentHTTPToolKeys       = keySet("type", "name", "description", "method", "url", "headers", "query", "bodyType", "body", "failOnHttpError")
+	jsonParseConfigKeys     = keySet("input", "path")
+	humanApprovalConfigKeys = keySet("title", "description")
 )
 
 func keySet(keys ...string) map[string]struct{} {
@@ -306,6 +307,8 @@ func (s *parseState) parseConfig(node Node, path string, obj map[string]json.Raw
 		return s.parseAgentConfig(node.ID, path, obj)
 	case NodeTypeJSONParse:
 		return s.parseJSONParseConfig(node.ID, path, obj)
+	case NodeTypeHumanApproval:
+		return s.parseHumanApprovalConfig(node.ID, path, obj)
 	default:
 		return nil
 	}
@@ -861,6 +864,30 @@ func (s *parseState) parseJSONParseConfig(nodeID, path string, obj map[string]js
 			s.add(CodeInvalidConfig, nodeID, "", path+".path", "path 长度不能超过 200 个字符")
 		} else if cfg.Path != "" && !jsonParsePathPattern.MatchString(cfg.Path) {
 			s.add(CodeInvalidConfig, nodeID, "", path+".path", "path 格式不合法：仅支持对象键（字母/数字/下划线）与数组下标")
+		}
+	}
+	return cfg
+}
+
+func (s *parseState) parseHumanApprovalConfig(nodeID, path string, obj map[string]json.RawMessage) *HumanApprovalConfig {
+	s.checkUnknown(obj, humanApprovalConfigKeys, path, nodeID, "", CodeInvalidConfig)
+	cfg := &HumanApprovalConfig{}
+
+	if r, ok := obj["title"]; !ok {
+		s.add(CodeInvalidConfig, nodeID, "", path+".title", "缺少 title")
+	} else if IsJSONNull(r) {
+		s.add(CodeInvalidConfig, nodeID, "", path+".title", "title 必须是字符串模板")
+	} else if err := json.Unmarshal(r, &cfg.Title); err != nil {
+		s.add(CodeInvalidConfig, nodeID, "", path+".title", "title 必须是字符串模板")
+	} else if utf8.RuneCountInString(cfg.Title) > 200 {
+		s.add(CodeInvalidConfig, nodeID, "", path+".title", "title 长度不能超过 200 个字符")
+	}
+
+	if r, ok := obj["description"]; ok && !IsJSONNull(r) {
+		if err := json.Unmarshal(r, &cfg.Description); err != nil {
+			s.add(CodeInvalidConfig, nodeID, "", path+".description", "description 必须是字符串模板")
+		} else if utf8.RuneCountInString(cfg.Description) > 2000 {
+			s.add(CodeInvalidConfig, nodeID, "", path+".description", "description 长度不能超过 2000 个字符")
 		}
 	}
 	return cfg

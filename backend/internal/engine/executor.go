@@ -41,6 +41,7 @@ const (
 	CodeAgentMaxIterations    = "AGENT_MAX_ITERATIONS"
 	CodeJSONParseFailed       = "JSON_PARSE_FAILED"
 	CodeJSONPathNotFound      = "JSON_PATH_NOT_FOUND"
+	CodeApprovalRejected      = "APPROVAL_REJECTED"
 	CodeHTTPRequestFailed     = "HTTP_REQUEST_FAILED"
 	CodeSSRFBlocked           = "SSRF_BLOCKED"
 	CodeKnowledgeBaseNotFound = "KNOWLEDGE_BASE_NOT_FOUND"
@@ -82,7 +83,10 @@ type NodeRequest struct {
 	RunID int64
 	// OwnerID is the workflow owner (used for resource ownership checks
 	// by resource-using nodes such as llm and knowledge).
-	OwnerID       int64
+	OwnerID int64
+	// TriggeredBy is the user who triggered the run (the human_approval
+	// approver).
+	TriggeredBy   int64
 	Mode          string // debug / published
 	TriggerSource string
 	Node          definition.Node

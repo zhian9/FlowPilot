@@ -234,6 +234,7 @@ func (w *Worker) processRun(ctx context.Context, runID int64) error {
 	res, schedErr := scheduler.Run(runCtx, scheduler.Options{
 		RunID:         runID,
 		OwnerID:       ownerID,
+		TriggeredBy:   run.TriggeredBy,
 		Mode:          run.RunMode,
 		TriggerSource: run.TriggerSource,
 		Definition:    def,

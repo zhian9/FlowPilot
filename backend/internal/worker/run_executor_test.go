@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -982,5 +983,22 @@ func TestWorkerXAUTOCLAIMRecovery(t *testing.T) {
 	defer cancel()
 	if err := f.worker.Stop(stopCtx); err != nil {
 		t.Errorf("Stop() error = %v", err)
+	}
+}
+
+func TestWorkerPassesTriggeredByToExecutor(t *testing.T) {
+	t.Parallel()
+	var got atomic.Int64
+	got.Store(-1)
+	f := newWorkerFixture(t, func(ctx context.Context, req engine.NodeRequest) (engine.NodeResult, error) {
+		got.Store(req.TriggeredBy)
+		return nodes.NewStart().Execute(ctx, req)
+	})
+	f.store.seedRun(newPendingRun(t, 150))
+	if err := f.worker.processRun(context.Background(), 150); err != nil {
+		t.Fatalf("processRun() error = %v", err)
+	}
+	if got.Load() != 7 {
+		t.Errorf("NodeRequest.TriggeredBy = %d, want 7", got.Load())
 	}
 }

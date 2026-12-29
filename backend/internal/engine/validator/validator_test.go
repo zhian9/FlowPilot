@@ -72,6 +72,14 @@ func agentNode(id string, modelID int64, prompt string, tools ...any) map[string
 	}
 }
 
+func humanApprovalNode(id, title, description string) map[string]any {
+	cfg := map[string]any{"title": title}
+	if description != "" {
+		cfg["description"] = description
+	}
+	return map[string]any{"id": id, "type": "human_approval", "config": cfg}
+}
+
 func jsonParseNode(id, input, path string) map[string]any {
 	cfg := map[string]any{"input": input}
 	if path != "" {
@@ -312,7 +320,7 @@ func TestValidationNodeAndEdgeCodes(t *testing.T) {
 		}
 	})
 	t.Run("unknown node types", func(t *testing.T) {
-		for _, typ := range []string{"human_approval", "code", "foo"} {
+		for _, typ := range []string{"code", "foo"} {
 			nodes := []any{
 				startNode("start_1"),
 				map[string]any{"id": "x", "type": typ, "config": map[string]any{}},
@@ -1131,6 +1139,77 @@ func TestValidationJSONParseNode(t *testing.T) {
 		errs := validateNodes(t, nodes, edges, ValidateContext{})
 		if e := findCodeFor(errs, definition.CodeInvalidHandle, "json_1"); e == nil {
 			t.Errorf("errs = %+v, want INVALID_HANDLE for json_1", errs)
+		}
+	})
+}
+
+func TestValidationHumanApprovalNode(t *testing.T) {
+	t.Parallel()
+
+	t.Run("valid workflow with templates", func(t *testing.T) {
+		nodes := []any{
+			startNode("start_1"),
+			humanApprovalNode("approval_1", "确认 {{ start_1.question }}", "说明 {{ start_1.question }}"),
+			endNode("end_1", "{{ approval_1.approved }}"),
+		}
+		edges := []any{
+			edge("e1", "start_1", "out", "approval_1"),
+			edge("e2", "approval_1", "out", "end_1"),
+		}
+		errs := validateNodes(t, nodes, edges, ValidateContext{})
+		if len(errs) != 0 {
+			t.Errorf("errs = %+v, want none", errs)
+		}
+	})
+
+	t.Run("template syntax in title and description", func(t *testing.T) {
+		nodes := []any{startNode("start_1"), humanApprovalNode("approval_1", "{{ broken1", "{{ broken2"), endNode("end_1", "{{ start_1.question }}")}
+		edges := []any{edge("e1", "start_1", "out", "approval_1"), edge("e2", "approval_1", "out", "end_1")}
+		errs := validateNodes(t, nodes, edges, ValidateContext{})
+		if !hasCodeWithPath(errs, definition.CodeTemplateSyntax, "config.title", "") ||
+			!hasCodeWithPath(errs, definition.CodeTemplateSyntax, "config.description", "") {
+			t.Errorf("errs = %+v, want TEMPLATE_SYNTAX on title and description", errs)
+		}
+	})
+
+	t.Run("non ancestor reference in title", func(t *testing.T) {
+		nodes := []any{
+			startNode("start_1"),
+			llmNode("llm_1", 1, "{{ start_1.question }}"),
+			humanApprovalNode("approval_1", "{{ llm_1.text }}", ""),
+			endNode("end_1", "{{ start_1.question }}"),
+		}
+		edges := []any{
+			edge("e1", "start_1", "out", "llm_1"),
+			edge("e2", "llm_1", "out", "end_1"),
+			edge("e3", "start_1", "out", "approval_1"),
+			edge("e4", "approval_1", "out", "end_1"),
+		}
+		errs := validateNodes(t, nodes, edges, chatCtx)
+		if e := findCodeFor(errs, definition.CodeNonAncestorRef, "approval_1"); e == nil || !strings.Contains(e.Path, "config.title") {
+			t.Errorf("errs = %+v, want NON_ANCESTOR_REF on approval_1.config.title", errs)
+		}
+	})
+
+	t.Run("retry is not allowed", func(t *testing.T) {
+		n := humanApprovalNode("approval_1", "title", "")
+		n["retry"] = map[string]any{"maxAttempts": 2, "backoffMs": 100}
+		nodes := []any{startNode("start_1"), n, endNode("end_1", "{{ start_1.question }}")}
+		edges := []any{edge("e1", "start_1", "out", "approval_1"), edge("e2", "approval_1", "out", "end_1")}
+		errs := validateNodes(t, nodes, edges, ValidateContext{})
+		if !hasCodeWithPath(errs, definition.CodeInvalidConfig, "retry", "") {
+			t.Errorf("errs = %+v, want INVALID_CONFIG on retry", errs)
+		}
+	})
+
+	t.Run("source handle must be out", func(t *testing.T) {
+		nodes := []any{startNode("start_1"), humanApprovalNode("approval_1", "title", ""), endNode("end_1", "{{ start_1.question }}")}
+		edges := []any{edge("e1", "start_1", "out", "approval_1"), map[string]any{
+			"id": "e2", "source": "approval_1", "sourceHandle": "true", "target": "end_1", "targetHandle": "in",
+		}}
+		errs := validateNodes(t, nodes, edges, ValidateContext{})
+		if e := findCodeFor(errs, definition.CodeInvalidHandle, "approval_1"); e == nil {
+			t.Errorf("errs = %+v, want INVALID_HANDLE for approval_1", errs)
 		}
 	})
 }

@@ -105,7 +105,10 @@ type Options struct {
 	RunID int64
 	// OwnerID is the workflow owner passed to node executors for resource
 	// ownership checks.
-	OwnerID       int64
+	OwnerID int64
+	// TriggeredBy is the user who triggered the run; passed to node
+	// executors (human_approval uses it as the approver).
+	TriggeredBy   int64
 	Mode          string
 	TriggerSource string
 	Definition    *definition.Definition
@@ -645,6 +648,7 @@ func (s *scheduler) executeNode(runCtx context.Context, node *definition.Node, s
 		req := engine.NodeRequest{
 			RunID:         s.opts.RunID,
 			OwnerID:       s.opts.OwnerID,
+			TriggeredBy:   s.opts.TriggeredBy,
 			Mode:          s.opts.Mode,
 			TriggerSource: s.opts.TriggerSource,
 			Node:          *node,

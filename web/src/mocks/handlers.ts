@@ -41,6 +41,7 @@ import {
 const USERNAME_PATTERN = /^[a-zA-Z0-9_]{4,32}$/
 const BASE_URL_PATTERN = /^https?:\/\//
 const DEFAULT_DEEPSEEK_BASE_URL = 'https://api.deepseek.com/v1'
+const DEFAULT_OPENCODE_GO_BASE_URL = 'https://opencode.ai/inference/go/openai/v1'
 
 // ---------------------------------------------------------------------------
 // 认证
@@ -261,17 +262,19 @@ function normalizeCreateModelConfig(body: Partial<CreateModelConfigRequest>): Co
   }
   const kind = body.kind as MockModelConfigRecord['kind']
   if (!MODEL_PROVIDERS.includes(body.provider as never)) {
-    return { ok: false, message: 'provider 只能为 deepseek 或 openai_compatible' }
+    return { ok: false, message: 'provider 只能为 deepseek、openai_compatible 或 opencode_go' }
   }
   const provider = body.provider as MockModelConfigRecord['provider']
-  if (kind === 'embedding' && provider !== 'openai_compatible') {
-    return { ok: false, message: 'embedding 类型仅支持 openai_compatible' }
+  if (kind === 'embedding' && provider !== 'openai_compatible' && provider !== 'opencode_go') {
+    return { ok: false, message: 'embedding 类型仅支持 openai_compatible 或 opencode_go' }
   }
 
   let baseUrl = typeof body.baseUrl === 'string' ? body.baseUrl.trim() : ''
   if (baseUrl === '') {
     if (provider === 'deepseek') {
       baseUrl = DEFAULT_DEEPSEEK_BASE_URL
+    } else if (provider === 'opencode_go') {
+      baseUrl = DEFAULT_OPENCODE_GO_BASE_URL
     } else {
       return { ok: false, message: '请填写 baseUrl' }
     }
@@ -441,10 +444,14 @@ function handleUpdateModelConfig() {
 
     if (body.provider !== undefined) {
       if (!MODEL_PROVIDERS.includes(body.provider as never)) {
-        return fail(400, ERROR_CODES.VALIDATION_FAILED, 'provider 只能为 deepseek 或 openai_compatible')
+        return fail(400, ERROR_CODES.VALIDATION_FAILED, 'provider 只能为 deepseek、openai_compatible 或 opencode_go')
       }
-      if (record.kind === 'embedding' && body.provider !== 'openai_compatible') {
-        return fail(400, ERROR_CODES.VALIDATION_FAILED, 'embedding 类型仅支持 openai_compatible')
+      if (
+        record.kind === 'embedding' &&
+        body.provider !== 'openai_compatible' &&
+        body.provider !== 'opencode_go'
+      ) {
+        return fail(400, ERROR_CODES.VALIDATION_FAILED, 'embedding 类型仅支持 openai_compatible 或 opencode_go')
       }
       next.provider = body.provider
     }
@@ -457,6 +464,8 @@ function handleUpdateModelConfig() {
       if (trimmed === '') {
         if (next.provider === 'deepseek') {
           next.baseUrl = DEFAULT_DEEPSEEK_BASE_URL
+        } else if (next.provider === 'opencode_go') {
+          next.baseUrl = DEFAULT_OPENCODE_GO_BASE_URL
         } else {
           return fail(400, ERROR_CODES.VALIDATION_FAILED, '请填写 baseUrl')
         }

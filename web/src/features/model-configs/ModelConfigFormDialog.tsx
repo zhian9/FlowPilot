@@ -27,13 +27,13 @@ import { Switch } from '@/components/ui/switch'
 import {
   API_KEY_MAX_LENGTH,
   BASE_URL_MAX_LENGTH,
-  DEFAULT_DEEPSEEK_BASE_URL,
   DIMENSIONS_MAX,
   DIMENSIONS_MIN,
   MODEL_KIND_LABEL,
   MODEL_MAX_LENGTH,
   MODEL_PROVIDER_LABEL,
   NAME_MAX_LENGTH,
+  defaultBaseUrlForProvider,
   providersForKind,
 } from './constants'
 
@@ -137,10 +137,11 @@ export function ModelConfigFormDialog({
 
   const providerOptions = providersForKind(kind)
   const providerLocked = providerOptions.length === 1
+  const providerDefaultBaseUrl = defaultBaseUrlForProvider(provider)
 
   const handleKindChange = (nextKind: ModelKind) => {
     setKind(nextKind)
-    // embedding 仅支持 openai_compatible；chat 默认 deepseek
+    // embedding 默认 openai_compatible；chat 默认 deepseek
     setProvider(nextKind === 'embedding' ? 'openai_compatible' : 'deepseek')
     setDimensions('')
     setFieldErrors((prev) => ({ ...prev, dimensions: undefined, baseUrl: undefined }))
@@ -165,8 +166,8 @@ export function ModelConfigFormDialog({
 
     const trimmedBaseUrl = baseUrl.trim()
     if (!trimmedBaseUrl) {
-      if (provider !== 'deepseek') {
-        errors.baseUrl = 'OpenAI 兼容服务需要填写 Base URL'
+      if (!providerDefaultBaseUrl) {
+        errors.baseUrl = '该供应商需要填写 Base URL'
       }
     } else if (
       trimmedBaseUrl.length > BASE_URL_MAX_LENGTH ||
@@ -214,8 +215,7 @@ export function ModelConfigFormDialog({
     const trimmedName = name.trim()
     const trimmedModel = model.trim()
     const trimmedBaseUrl = baseUrl.trim()
-    const effectiveBaseUrl =
-      trimmedBaseUrl || (provider === 'deepseek' ? DEFAULT_DEEPSEEK_BASE_URL : '')
+    const effectiveBaseUrl = trimmedBaseUrl || providerDefaultBaseUrl
     const effectiveDimensions = kind === 'embedding' ? Number(dimensions.trim()) : null
 
     setSubmitting(true)
@@ -226,7 +226,7 @@ export function ModelConfigFormDialog({
           name: trimmedName,
           kind,
           provider,
-          // provider=deepseek 且未填写时可省略（后端补默认地址）
+          // provider=deepseek/opencode_go 且未填写时可省略（后端补默认地址）
           ...(effectiveBaseUrl ? { baseUrl: effectiveBaseUrl } : {}),
           model: trimmedModel,
           apiKey,
@@ -307,7 +307,7 @@ export function ModelConfigFormDialog({
             <Field
               label="供应商"
               htmlFor="model-config-provider"
-              hint={kind === 'embedding' ? '向量模型仅支持 OpenAI 兼容协议' : undefined}
+              hint={kind === 'embedding' ? '向量模型支持 OpenAI 兼容协议（含 OpenCode Go）' : undefined}
             >
               <Select
                 id="model-config-provider"
@@ -345,8 +345,8 @@ export function ModelConfigFormDialog({
             htmlFor="model-config-base-url"
             error={fieldErrors.baseUrl}
             hint={
-              provider === 'deepseek'
-                ? `可留空，默认使用 ${DEFAULT_DEEPSEEK_BASE_URL}`
+              providerDefaultBaseUrl
+                ? `可留空，默认使用 ${providerDefaultBaseUrl}`
                 : '以 http:// 或 https:// 开头，最多 255 字符'
             }
           >
@@ -354,11 +354,7 @@ export function ModelConfigFormDialog({
               id="model-config-base-url"
               value={baseUrl}
               onChange={(event) => setBaseUrl(event.target.value)}
-              placeholder={
-                provider === 'deepseek'
-                  ? DEFAULT_DEEPSEEK_BASE_URL
-                  : 'https://api.example.com/v1'
-              }
+              placeholder={providerDefaultBaseUrl || 'https://api.example.com/v1'}
               autoComplete="off"
               spellCheck={false}
               disabled={submitting}

@@ -140,7 +140,7 @@ export interface UpdateMeRequest {
 export const MODEL_KINDS = ['chat', 'embedding'] as const
 export type ModelKind = (typeof MODEL_KINDS)[number]
 
-export const MODEL_PROVIDERS = ['deepseek', 'openai_compatible'] as const
+export const MODEL_PROVIDERS = ['deepseek', 'openai_compatible', 'opencode_go'] as const
 export type ModelProvider = (typeof MODEL_PROVIDERS)[number]
 
 export interface ModelConfig {
@@ -164,7 +164,7 @@ export interface CreateModelConfigRequest {
   name: string
   kind: ModelKind
   provider: ModelProvider
-  /** http:// 或 https:// 开头，≤ 255；provider=deepseek 时可省略（后端补默认地址） */
+  /** http:// 或 https:// 开头，≤ 255；provider=deepseek/opencode_go 时可省略（后端补默认地址） */
   baseUrl?: string
   model: string
   apiKey: string

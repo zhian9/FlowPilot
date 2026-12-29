@@ -366,7 +366,7 @@
 
 | 类型 | node_runs.input（求值后） | node_runs.output |
 | --- | --- | --- |
-| start | 原始运行输入 | 校验并补默认后的输入对象 |
+| start | 与 `workflow_runs.input` 相同（已按 `start.inputs` 校验并补默认；原始未补默认的请求体不单独持久化） | 校验并补默认后的输入对象（与 input 相同） |
 | end | outputs 求值结果对象 | 与 input 相同 |
 | llm | `{modelConfigId, systemPrompt, userPrompt, temperature, maxTokens}` | `{text}` |
 | condition | `{expression: 左右值已求值的表达式树}` | `{result}` |

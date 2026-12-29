@@ -208,7 +208,7 @@
 
 `GET /runs/{id}/events`（`Accept: text/event-stream`）
 
-- 权限同运行详情。连接建立后先推 `run.snapshot`，随后推增量事件；运行进入终态并推送 `run.finished` 后服务端关闭连接。
+- 权限同运行详情。连接建立后先推 `run.snapshot`，随后推增量事件；运行进入终态并推送 `run.finished` 后服务端关闭连接。若连接建立时运行已处于终态，只发送 `run.snapshot`（`id: 0`）后直接关闭（不再补发 `run.finished`）。
 - 事件格式（`id`、`event`、`data` 三行；`data` 为单行 JSON）：
 
 ```

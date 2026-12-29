@@ -9,7 +9,7 @@
 ```
 backend/
 ├── cmd/server/        # HTTP 服务入口（组装依赖、优雅退出）
-├── cmd/migrate/       # 数据库迁移入口：go run ./cmd/migrate [up|down]
+├── cmd/migrate/       # 数据库迁移入口：go run ./cmd/migrate up | down [steps]
 ├── configs/           # .env.example（模板；.env 不入库）
 ├── migrations/        # NNNN_name.up.sql / .down.sql（embed 进 migrate 二进制）
 └── internal/
@@ -62,11 +62,12 @@ backend/
 3. 执行数据库迁移：
 
    ```bash
-   go run ./cmd/migrate up     # 或仓库根目录 make migrate
-   go run ./cmd/migrate down   # 回滚全部迁移（开发用）
+   go run ./cmd/migrate up          # 应用全部未执行迁移（幂等），或仓库根目录 make migrate
+   go run ./cmd/migrate down        # 仅回滚最近 1 个迁移
+   go run ./cmd/migrate down 3      # 回滚最近 3 个迁移（steps 必须为正整数）
    ```
 
-   迁移文件通过 `go:embed` 内嵌，重复执行幂等（`no migration changes`）。`0001_init` 为占位基线；`0002` 创建 users/user_identities/model_configs；`0003` 创建 workflows/workflow_versions；`0004` 创建 workflow_runs/node_runs/run_logs；`0005` 创建 knowledge_bases/kb_documents/kb_chunks（含 `embedding_model_id` RESTRICT 外键、`UNIQUE(document_id, chunk_index)` 与文档级联删除）。
+   `down` 不带参数时只回滚最近 1 个迁移，不再一次性回滚全部；`steps` 非法（0、负数、非数字、多余参数）会输出 usage 并以非 0 退出；已无迁移可回滚（`ErrNoChange` / `ErrNilVersion` / 已到基线）时正常退出并记录日志。迁移文件通过 `go:embed` 内嵌，重复执行幂等（`no migration changes`）。`0001_init` 为占位基线；`0002` 创建 users/user_identities/model_configs；`0003` 创建 workflows/workflow_versions；`0004` 创建 workflow_runs/node_runs/run_logs；`0005` 创建 knowledge_bases/kb_documents/kb_chunks（含 `embedding_model_id` RESTRICT 外键、`UNIQUE(document_id, chunk_index)` 与文档级联删除）；`0006` 创建 node_approvals。
 
 4. 启动后端（仓库根目录 `make run-backend` 等价于 `cd backend && go run ./cmd/server`）：
 
@@ -105,8 +106,9 @@ curl http://localhost:8080/healthz
 
    ```bash
    docker run --rm --env-file backend/.env --entrypoint /app/migrate flowpilot-backend up
-   # 回滚全部迁移（开发用）：
+   # 回滚最近 1 个迁移（默认）；回滚最近 N 个迁移：down N
    docker run --rm --env-file backend/.env --entrypoint /app/migrate flowpilot-backend down
+   docker run --rm --env-file backend/.env --entrypoint /app/migrate flowpilot-backend down 2
    ```
 
    在 `docker compose` 中可作为一次性 service：

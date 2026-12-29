@@ -2,7 +2,8 @@
 //
 // Usage:
 //
-//	go run ./cmd/migrate [up|down]   (default: up)
+//	go run ./cmd/migrate [up]                 (default: up; applies all pending migrations)
+//	go run ./cmd/migrate down [steps]         (rolls back the latest 1 migration by default; steps must be a positive integer)
 package main
 
 import (
@@ -12,6 +13,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strconv"
 	"time"
 
 	mysqlDriver "github.com/go-sql-driver/mysql"
@@ -38,14 +40,80 @@ func main() {
 	}
 }
 
+type migrateArgs struct {
+	command string
+	steps   int
+}
+
+const migrateUsage = "usage: migrate up | migrate down [steps]（steps 为正整数，默认 1）"
+
+// parseMigrateArgs parses CLI arguments without touching the database.
+// up takes no extra arguments (full up); down defaults to 1 step and accepts
+// a positive integer step count.
+func parseMigrateArgs(args []string) (migrateArgs, error) {
+	if len(args) == 0 {
+		return migrateArgs{command: "up"}, nil
+	}
+	switch args[0] {
+	case "up":
+		if len(args) != 1 {
+			return migrateArgs{}, fmt.Errorf("%s: up 不接受额外参数", migrateUsage)
+		}
+		return migrateArgs{command: "up"}, nil
+	case "down":
+		steps, err := parseDownSteps(args[1:])
+		if err != nil {
+			return migrateArgs{}, err
+		}
+		return migrateArgs{command: "down", steps: steps}, nil
+	default:
+		return migrateArgs{}, fmt.Errorf("%s: 未知命令 %q", migrateUsage, args[0])
+	}
+}
+
+// parseDownSteps returns the number of migrations to roll back (default 1)
+// and rejects zero, negative, non-numeric, or extra arguments.
+func parseDownSteps(args []string) (int, error) {
+	if len(args) == 0 {
+		return 1, nil
+	}
+	if len(args) > 1 {
+		return 0, fmt.Errorf("%s: down 只接受一个 steps 参数", migrateUsage)
+	}
+	raw := args[0]
+	if !isPositiveIntegerLiteral(raw) {
+		return 0, fmt.Errorf("%s: steps 必须为正整数，收到 %q", migrateUsage, raw)
+	}
+	steps, err := strconv.Atoi(raw)
+	if err != nil || steps <= 0 {
+		return 0, fmt.Errorf("%s: steps 必须为正整数，收到 %q", migrateUsage, raw)
+	}
+	return steps, nil
+}
+
+func isPositiveIntegerLiteral(raw string) bool {
+	if raw == "" {
+		return false
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] < '0' || raw[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func isShortLimit(err error) bool {
+	var short migrate.ErrShortLimit
+	return errors.As(err, &short)
+}
+
 func run(args []string) error {
-	command := "up"
-	if len(args) > 0 {
-		command = args[0]
+	parsed, err := parseMigrateArgs(args)
+	if err != nil {
+		return err
 	}
-	if len(args) > 1 || (command != "up" && command != "down") {
-		return errors.New("usage: migrate [up|down]")
-	}
+	command := parsed.command
 
 	if err := godotenv.Load(); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("load .env: %w", err)
@@ -100,17 +168,32 @@ func run(args []string) error {
 		}
 	}()
 
+	if command == "down" {
+		if _, _, versionErr := migrator.Version(); errors.Is(versionErr, migrate.ErrNilVersion) {
+			log.Info("no migrations to roll back", "command", command, "steps", parsed.steps)
+			log.Info(msgFinished, "command", command, "steps", parsed.steps, "version", "none")
+			return nil
+		} else if versionErr != nil {
+			return fmt.Errorf("read migration version: %w", versionErr)
+		}
+	}
+
 	switch command {
 	case "up":
 		err = migrator.Up()
 	case "down":
-		err = migrator.Down()
+		err = migrator.Steps(-parsed.steps)
 	}
-	if err != nil && !errors.Is(err, migrate.ErrNoChange) {
-		return fmt.Errorf("migrate %s: %w", command, err)
-	}
-	if errors.Is(err, migrate.ErrNoChange) {
+	switch {
+	case err == nil:
+	case errors.Is(err, migrate.ErrNoChange):
 		log.Info("no migration changes", "command", command)
+	case command == "down" && isShortLimit(err):
+		log.Info("no more migrations to roll back", "command", command, "steps", parsed.steps)
+	case errors.Is(err, migrate.ErrNilVersion):
+		log.Info("no migrations to roll back", "command", command)
+	default:
+		return fmt.Errorf("migrate %s: %w", command, err)
 	}
 
 	version, dirty, versionErr := migrator.Version()
@@ -118,9 +201,17 @@ func run(args []string) error {
 		return fmt.Errorf("read migration version: %w", versionErr)
 	}
 	if errors.Is(versionErr, migrate.ErrNilVersion) {
-		log.Info(msgFinished, "command", command, "version", "none")
+		if command == "down" {
+			log.Info(msgFinished, "command", command, "steps", parsed.steps, "version", "none")
+		} else {
+			log.Info(msgFinished, "command", command, "version", "none")
+		}
 		return nil
 	}
-	log.Info(msgFinished, "command", command, "version", version, "dirty", dirty)
+	if command == "down" {
+		log.Info(msgFinished, "command", command, "steps", parsed.steps, "version", version, "dirty", dirty)
+	} else {
+		log.Info(msgFinished, "command", command, "version", version, "dirty", dirty)
+	}
 	return nil
 }

@@ -13,6 +13,9 @@ import (
 // ErrNotFound is returned when a run does not exist.
 var ErrNotFound = errors.New("run not found")
 
+// ErrApprovalNotFound is returned when an approval does not exist.
+var ErrApprovalNotFound = errors.New("approval not found")
+
 // NodeSeed describes a node that must have a node_runs row before execution.
 type NodeSeed struct {
 	NodeID   string
@@ -69,6 +72,15 @@ type RunListFilter struct {
 	Status           string
 	Page             int
 	PageSize         int
+}
+
+// ApprovalListFilter filters the approval list for an approver.
+type ApprovalListFilter struct {
+	ApproverUserID int64
+	Status         string // empty means all statuses
+	RunID          int64  // 0 means no run filter
+	Page           int
+	PageSize       int
 }
 
 // Repo persists workflow_runs, node_runs and run_logs.
@@ -444,4 +456,126 @@ func (r *Repo) ListOrphanPendingRuns(ctx context.Context, cutoff time.Time, limi
 		return nil, fmt.Errorf("scan orphan pending runs: %w", err)
 	}
 	return ids, nil
+}
+
+// FindApprovalByRunNode returns the approval for (run_id, node_id).
+func (r *Repo) FindApprovalByRunNode(ctx context.Context, runID int64, nodeID string) (*NodeApproval, error) {
+	var row NodeApproval
+	err := r.db.WithContext(ctx).Where("run_id = ? AND node_id = ?", runID, nodeID).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrApprovalNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find node approval: %w", err)
+	}
+	return &row, nil
+}
+
+// FindApprovalByID returns the approval with the given ID.
+func (r *Repo) FindApprovalByID(ctx context.Context, id int64) (*NodeApproval, error) {
+	var row NodeApproval
+	err := r.db.WithContext(ctx).Where("id = ?", id).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrApprovalNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find node approval: %w", err)
+	}
+	return &row, nil
+}
+
+// CreateApproval inserts a new approval unless (run_id, node_id) already
+// exists. It returns true when a row was inserted and populates approval.ID.
+func (r *Repo) CreateApproval(ctx context.Context, approval *NodeApproval) (bool, error) {
+	res := r.db.WithContext(ctx).
+		Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "run_id"}, {Name: "node_id"}},
+			DoNothing: true,
+		}).
+		Create(approval)
+	if res.Error != nil {
+		return false, fmt.Errorf("insert node approval: %w", res.Error)
+	}
+	return res.RowsAffected > 0, nil
+}
+
+// ResetApprovalToPending resets a canceled approval back to pending.
+func (r *Repo) ResetApprovalToPending(ctx context.Context, id, approverUserID int64, title, description string, now time.Time) (bool, error) {
+	res := r.db.WithContext(ctx).Model(&NodeApproval{}).
+		Where("id = ? AND status = ?", id, ApprovalStatusCanceled).
+		Updates(map[string]any{
+			"status":           ApprovalStatusPending,
+			"approver_user_id": approverUserID,
+			"title":            title,
+			"description":      description,
+			"decision_comment": "",
+			"decided_at":       nil,
+			"updated_at":       now,
+		})
+	if res.Error != nil {
+		return false, fmt.Errorf("reset node approval: %w", res.Error)
+	}
+	return res.RowsAffected > 0, nil
+}
+
+// ListApprovals returns one page of approvals for an approver ordered by
+// createdAt desc.
+func (r *Repo) ListApprovals(ctx context.Context, f ApprovalListFilter) ([]NodeApproval, int64, error) {
+	base := func() *gorm.DB {
+		q := r.db.WithContext(ctx).Model(&NodeApproval{}).
+			Where("approver_user_id = ?", f.ApproverUserID)
+		if f.Status != "" {
+			q = q.Where("status = ?", f.Status)
+		}
+		if f.RunID > 0 {
+			q = q.Where("run_id = ?", f.RunID)
+		}
+		return q
+	}
+	var total int64
+	if err := base().Count(&total).Error; err != nil {
+		return nil, 0, fmt.Errorf("count node approvals: %w", err)
+	}
+	offset := (f.Page - 1) * f.PageSize
+	var rows []NodeApproval
+	if err := base().
+		Order("created_at DESC, id DESC").
+		Offset(offset).
+		Limit(f.PageSize).
+		Find(&rows).Error; err != nil {
+		return nil, 0, fmt.Errorf("list node approvals: %w", err)
+	}
+	return rows, total, nil
+}
+
+// UpdateApprovalDecision conditionally moves a pending approval to its final
+// decision state. It returns false when the row was no longer pending.
+func (r *Repo) UpdateApprovalDecision(ctx context.Context, id int64, decision, comment string, now time.Time) (bool, error) {
+	res := r.db.WithContext(ctx).Model(&NodeApproval{}).
+		Where("id = ? AND status = ?", id, ApprovalStatusPending).
+		Updates(map[string]any{
+			"status":           decision,
+			"decision_comment": comment,
+			"decided_at":       now,
+			"updated_at":       now,
+		})
+	if res.Error != nil {
+		return false, fmt.Errorf("update node approval decision: %w", res.Error)
+	}
+	return res.RowsAffected > 0, nil
+}
+
+// CancelApproval conditionally moves a pending approval to canceled.
+func (r *Repo) CancelApproval(ctx context.Context, id int64, now time.Time) (bool, error) {
+	res := r.db.WithContext(ctx).Model(&NodeApproval{}).
+		Where("id = ? AND status = ?", id, ApprovalStatusPending).
+		Updates(map[string]any{
+			"status":     ApprovalStatusCanceled,
+			"decided_at": now,
+			"updated_at": now,
+		})
+	if res.Error != nil {
+		return false, fmt.Errorf("cancel node approval: %w", res.Error)
+	}
+	return res.RowsAffected > 0, nil
 }

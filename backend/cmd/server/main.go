@@ -128,6 +128,9 @@ func run() error {
 	workflowSvc := workflow.NewService(workflowRepo, modelConfigSvc, knowledgeSvc, userSvc)
 	workflowHandler := workflow.NewHandler(workflowSvc)
 
+	executionRepo := execution.NewRepo(db)
+	approvalCoordinator := execution.NewApprovalCoordinator(executionRepo, 200*time.Millisecond)
+
 	registry := engine.NewRegistry()
 	registry.MustRegister(nodes.NewStart())
 	registry.MustRegister(nodes.NewEnd())
@@ -137,8 +140,8 @@ func run() error {
 	registry.MustRegister(nodes.NewKnowledge(knowledgeSvc, modelConfigSvc, aiClient, qdrantClient))
 	registry.MustRegister(nodes.NewAgent(aiClient, modelConfigSvc, knowledgeSvc, modelConfigSvc, aiClient, qdrantClient, cfg.HTTPNodeAllowPrivate))
 	registry.MustRegister(nodes.NewJSONParse())
+	registry.MustRegister(nodes.NewHumanApproval(approvalCoordinator))
 
-	executionRepo := execution.NewRepo(db)
 	eventBus := execution.NewEventBus(rdb, log)
 	queue := execution.NewRedisQueue(rdb, log)
 	executionSvc := execution.NewService(executionRepo, workflowSvc, queue, execution.Limits{

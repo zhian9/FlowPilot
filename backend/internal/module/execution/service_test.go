@@ -18,19 +18,22 @@ import (
 // ---- fake repository ----
 
 type fakeExecRepo struct {
-	mu        sync.Mutex
-	nextID    int64
-	nextLogID int64
-	runs      map[int64]*WorkflowRun
-	nodeRuns  map[int64][]NodeRun
-	logs      map[int64][]RunLog
+	mu             sync.Mutex
+	nextID         int64
+	nextLogID      int64
+	nextApprovalID int64
+	runs           map[int64]*WorkflowRun
+	nodeRuns       map[int64][]NodeRun
+	logs           map[int64][]RunLog
+	approvals      map[int64]*NodeApproval
 }
 
 func newFakeExecRepo() *fakeExecRepo {
 	return &fakeExecRepo{
-		runs:     make(map[int64]*WorkflowRun),
-		nodeRuns: make(map[int64][]NodeRun),
-		logs:     make(map[int64][]RunLog),
+		runs:      make(map[int64]*WorkflowRun),
+		nodeRuns:  make(map[int64][]NodeRun),
+		logs:      make(map[int64][]RunLog),
+		approvals: make(map[int64]*NodeApproval),
 	}
 }
 
@@ -199,6 +202,149 @@ func (r *fakeExecRepo) MarkCancelRequested(_ context.Context, id int64, now time
 	}
 	run.UpdatedAt = now
 	return true, nil
+}
+
+func cloneApproval(a *NodeApproval) *NodeApproval {
+	cp := *a
+	if a.DecidedAt != nil {
+		v := *a.DecidedAt
+		cp.DecidedAt = &v
+	}
+	return &cp
+}
+
+func (r *fakeExecRepo) FindApprovalByRunNode(_ context.Context, runID int64, nodeID string) (*NodeApproval, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, row := range r.approvals {
+		if row.RunID == runID && row.NodeID == nodeID {
+			return cloneApproval(row), nil
+		}
+	}
+	return nil, ErrApprovalNotFound
+}
+
+func (r *fakeExecRepo) FindApprovalByID(_ context.Context, id int64) (*NodeApproval, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	row, ok := r.approvals[id]
+	if !ok {
+		return nil, ErrApprovalNotFound
+	}
+	return cloneApproval(row), nil
+}
+
+func (r *fakeExecRepo) CreateApproval(_ context.Context, approval *NodeApproval) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, row := range r.approvals {
+		if row.RunID == approval.RunID && row.NodeID == approval.NodeID {
+			return false, nil
+		}
+	}
+	r.nextApprovalID++
+	approval.ID = r.nextApprovalID
+	if approval.Status == "" {
+		approval.Status = ApprovalStatusPending
+	}
+	r.approvals[approval.ID] = cloneApproval(approval)
+	return true, nil
+}
+
+func (r *fakeExecRepo) ResetApprovalToPending(_ context.Context, id, approverUserID int64, title, description string, now time.Time) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	row, ok := r.approvals[id]
+	if !ok || row.Status != ApprovalStatusCanceled {
+		return false, nil
+	}
+	row.Status = ApprovalStatusPending
+	row.ApproverUserID = approverUserID
+	row.Title = title
+	row.Description = description
+	row.DecisionComment = ""
+	row.DecidedAt = nil
+	row.UpdatedAt = now
+	return true, nil
+}
+
+func (r *fakeExecRepo) ListApprovals(_ context.Context, f ApprovalListFilter) ([]NodeApproval, int64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	rows := make([]NodeApproval, 0)
+	for _, row := range r.approvals {
+		if row.ApproverUserID != f.ApproverUserID {
+			continue
+		}
+		if f.Status != "" && row.Status != f.Status {
+			continue
+		}
+		if f.RunID > 0 && row.RunID != f.RunID {
+			continue
+		}
+		rows = append(rows, *cloneApproval(row))
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if !rows[i].CreatedAt.Equal(rows[j].CreatedAt) {
+			return rows[i].CreatedAt.After(rows[j].CreatedAt)
+		}
+		return rows[i].ID > rows[j].ID
+	})
+	total := int64(len(rows))
+	offset := (f.Page - 1) * f.PageSize
+	if offset > len(rows) {
+		offset = len(rows)
+	}
+	end := offset + f.PageSize
+	if end > len(rows) {
+		end = len(rows)
+	}
+	return rows[offset:end], total, nil
+}
+
+func (r *fakeExecRepo) UpdateApprovalDecision(_ context.Context, id int64, decision, comment string, now time.Time) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	row, ok := r.approvals[id]
+	if !ok || row.Status != ApprovalStatusPending {
+		return false, nil
+	}
+	row.Status = decision
+	row.DecisionComment = comment
+	t := now
+	row.DecidedAt = &t
+	row.UpdatedAt = now
+	return true, nil
+}
+
+func (r *fakeExecRepo) CancelApproval(_ context.Context, id int64, now time.Time) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	row, ok := r.approvals[id]
+	if !ok || row.Status != ApprovalStatusPending {
+		return false, nil
+	}
+	row.Status = ApprovalStatusCanceled
+	t := now
+	row.DecidedAt = &t
+	row.UpdatedAt = now
+	return true, nil
+}
+
+func (r *fakeExecRepo) seedApproval(a *NodeApproval) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if a.ID == 0 {
+		r.nextApprovalID++
+		a.ID = r.nextApprovalID
+	}
+	if a.Status == "" {
+		a.Status = ApprovalStatusPending
+	}
+	if a.CreatedAt.IsZero() {
+		a.CreatedAt = time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	}
+	r.approvals[a.ID] = cloneApproval(a)
 }
 
 func (r *fakeExecRepo) seedRun(run *WorkflowRun) {

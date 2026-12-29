@@ -43,6 +43,10 @@ func (h *Handler) RegisterRoutes(api *gin.RouterGroup, auth gin.HandlerFunc) {
 	runs.GET("/:id/logs", h.listLogs)
 	runs.GET("/:id/events", h.events)
 	runs.POST("/:id/cancel", h.cancel)
+
+	approvals := api.Group("/approvals", auth)
+	approvals.GET("", h.listApprovals)
+	approvals.POST("/:id/decision", h.decideApproval)
 }
 
 func (h *Handler) createRun(c *gin.Context) {
@@ -163,6 +167,59 @@ func (h *Handler) cancel(c *gin.Context) {
 		return
 	}
 	result, err := h.svc.CancelRun(c.Request.Context(), userID, runID)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.OK(c, result)
+}
+
+func (h *Handler) listApprovals(c *gin.Context) {
+	userID, ok := currentUserID(c)
+	if !ok {
+		response.Fail(c, response.Unauthorized("未登录"))
+		return
+	}
+	var runID int64
+	if raw := c.Query("runId"); raw != "" {
+		v, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || v <= 0 {
+			response.Fail(c, response.BadRequest("runId 必须为正整数"))
+			return
+		}
+		runID = v
+	}
+	page, ok := intQuery(c, "page", 1)
+	if !ok {
+		return
+	}
+	pageSize, ok := intQuery(c, "pageSize", defaultPageSize)
+	if !ok {
+		return
+	}
+	result, err := h.svc.ListApprovals(c.Request.Context(), userID, c.Query("status"), runID, page, pageSize)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.OK(c, result)
+}
+
+func (h *Handler) decideApproval(c *gin.Context) {
+	userID, ok := currentUserID(c)
+	if !ok {
+		response.Fail(c, response.Unauthorized("未登录"))
+		return
+	}
+	approvalID, ok := parseApprovalID(c)
+	if !ok {
+		return
+	}
+	var req ApprovalDecisionRequest
+	if !bindJSON(c, &req) {
+		return
+	}
+	result, err := h.svc.DecideApproval(c.Request.Context(), userID, approvalID, req.Decision, req.Comment)
 	if err != nil {
 		response.Fail(c, err)
 		return
@@ -301,6 +358,15 @@ func parseRunID(c *gin.Context) (int64, bool) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || id <= 0 {
 		response.Fail(c, response.NotFound("运行不存在"))
+		return 0, false
+	}
+	return id, true
+}
+
+func parseApprovalID(c *gin.Context) (int64, bool) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		response.Fail(c, response.NotFound("审批不存在"))
 		return 0, false
 	}
 	return id, true

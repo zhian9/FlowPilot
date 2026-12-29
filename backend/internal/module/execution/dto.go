@@ -191,3 +191,48 @@ func toRunLogDTO(log *RunLog) RunLogDTO {
 		CreatedAt: response.FormatTime(log.CreatedAt),
 	}
 }
+
+// ApprovalDTO is the API representation of an approval (OpenAPI Approval).
+type ApprovalDTO struct {
+	ID              int64   `json:"id"`
+	RunID           int64   `json:"runId"`
+	WorkflowID      int64   `json:"workflowId"`
+	WorkflowName    string  `json:"workflowName"`
+	NodeID          string  `json:"nodeId"`
+	Title           string  `json:"title"`
+	Description     string  `json:"description"`
+	Status          string  `json:"status"`
+	DecisionComment string  `json:"decisionComment"`
+	DecidedAt       *string `json:"decidedAt"`
+	CreatedAt       string  `json:"createdAt"`
+}
+
+// ApprovalPageDTO is the paginated approval list.
+type ApprovalPageDTO struct {
+	Items    []ApprovalDTO `json:"items"`
+	Total    int64         `json:"total"`
+	Page     int           `json:"page"`
+	PageSize int           `json:"pageSize"`
+}
+
+// ApprovalDecisionRequest is the body of POST /approvals/{id}/decision.
+type ApprovalDecisionRequest struct {
+	Decision string `json:"decision"`
+	Comment  string `json:"comment"`
+}
+
+func toApprovalDTO(a *NodeApproval, workflowID int64, workflowName string) ApprovalDTO {
+	return ApprovalDTO{
+		ID:              a.ID,
+		RunID:           a.RunID,
+		WorkflowID:      workflowID,
+		WorkflowName:    workflowName,
+		NodeID:          a.NodeID,
+		Title:           a.Title,
+		Description:     a.Description,
+		Status:          a.Status,
+		DecisionComment: a.DecisionComment,
+		DecidedAt:       formatTimePtr(a.DecidedAt),
+		CreatedAt:       response.FormatTime(a.CreatedAt),
+	}
+}

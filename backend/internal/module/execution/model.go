@@ -98,3 +98,29 @@ type RunLog struct {
 
 // TableName returns the explicit table name.
 func (RunLog) TableName() string { return "run_logs" }
+
+// Approval status values (node_approvals.status).
+const (
+	ApprovalStatusPending  = "pending"
+	ApprovalStatusApproved = "approved"
+	ApprovalStatusRejected = "rejected"
+	ApprovalStatusCanceled = "canceled"
+)
+
+// NodeApproval maps node_approvals (docs/database.md 2.12).
+type NodeApproval struct {
+	ID              int64      `gorm:"column:id;primaryKey;autoIncrement"`
+	RunID           int64      `gorm:"column:run_id;not null"`
+	NodeID          string     `gorm:"column:node_id;type:varchar(32);not null"`
+	ApproverUserID  int64      `gorm:"column:approver_user_id;not null"`
+	Status          string     `gorm:"column:status;type:varchar(16);not null"`
+	Title           string     `gorm:"column:title;type:varchar(200);not null"`
+	Description     string     `gorm:"column:description;type:varchar(2000);not null"`
+	DecisionComment string     `gorm:"column:decision_comment;type:varchar(500);not null"`
+	DecidedAt       *time.Time `gorm:"column:decided_at;type:datetime(3)"`
+	CreatedAt       time.Time  `gorm:"column:created_at;type:datetime(3);not null"`
+	UpdatedAt       time.Time  `gorm:"column:updated_at;type:datetime(3);not null"`
+}
+
+// TableName returns the explicit table name.
+func (NodeApproval) TableName() string { return "node_approvals" }

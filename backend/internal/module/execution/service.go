@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zhian9/FlowPilot/backend/internal/engine/definition"
 	"github.com/zhian9/FlowPilot/backend/internal/module/workflow"
@@ -30,6 +31,9 @@ type Repository interface {
 	ListNodeRuns(ctx context.Context, runID int64) ([]NodeRun, error)
 	ListLogs(ctx context.Context, runID, afterID int64, limit int) ([]RunLog, bool, error)
 	MarkCancelRequested(ctx context.Context, id int64, now time.Time) (bool, error)
+	FindApprovalByID(ctx context.Context, id int64) (*NodeApproval, error)
+	ListApprovals(ctx context.Context, f ApprovalListFilter) ([]NodeApproval, int64, error)
+	UpdateApprovalDecision(ctx context.Context, id int64, decision, comment string, now time.Time) (bool, error)
 }
 
 // WorkflowProvider is the subset of module/workflow used by run creation and
@@ -472,4 +476,125 @@ func (s *Service) CancelRun(ctx context.Context, userID, runID int64) (CancelRes
 		Status:          reloaded.Status,
 		CancelRequested: true,
 	}, nil
+}
+
+const maxApprovalCommentRunes = 500
+
+// ListApprovals returns approvals where the current user is the approver.
+// status defaults to pending; "all" returns every status.
+func (s *Service) ListApprovals(ctx context.Context, userID int64, status string, runID int64, page, pageSize int) (ApprovalPageDTO, error) {
+	if status == "" {
+		status = "pending"
+	}
+	if status != "pending" && status != "all" {
+		return ApprovalPageDTO{}, response.BadRequest("status 必须为 pending 或 all")
+	}
+	if runID < 0 {
+		return ApprovalPageDTO{}, response.BadRequest("runId 必须为正整数")
+	}
+	if page < 1 {
+		return ApprovalPageDTO{}, response.BadRequest("page 必须大于等于 1")
+	}
+	if pageSize < minPageSize || pageSize > maxPageSize {
+		return ApprovalPageDTO{}, response.BadRequest("pageSize 取值范围为 1～100")
+	}
+	filterStatus := ""
+	if status == "pending" {
+		filterStatus = ApprovalStatusPending
+	}
+	rows, total, err := s.repo.ListApprovals(ctx, ApprovalListFilter{
+		ApproverUserID: userID,
+		Status:         filterStatus,
+		RunID:          runID,
+		Page:           page,
+		PageSize:       pageSize,
+	})
+	if err != nil {
+		return ApprovalPageDTO{}, err
+	}
+	runWorkflow := make(map[int64]int64, len(rows))
+	workflowIDs := make([]int64, 0)
+	seenWorkflows := make(map[int64]struct{})
+	for i := range rows {
+		runID := rows[i].RunID
+		if _, ok := runWorkflow[runID]; ok {
+			continue
+		}
+		run, err := s.repo.FindRun(ctx, runID)
+		if err != nil {
+			if errors.Is(err, ErrNotFound) {
+				runWorkflow[runID] = 0
+				continue
+			}
+			return ApprovalPageDTO{}, err
+		}
+		runWorkflow[runID] = run.WorkflowID
+		if _, seen := seenWorkflows[run.WorkflowID]; !seen {
+			seenWorkflows[run.WorkflowID] = struct{}{}
+			workflowIDs = append(workflowIDs, run.WorkflowID)
+		}
+	}
+	names, err := s.workflows.WorkflowNames(ctx, workflowIDs)
+	if err != nil {
+		return ApprovalPageDTO{}, err
+	}
+	items := make([]ApprovalDTO, 0, len(rows))
+	for i := range rows {
+		wfID := runWorkflow[rows[i].RunID]
+		items = append(items, toApprovalDTO(&rows[i], wfID, names[wfID]))
+	}
+	return ApprovalPageDTO{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
+}
+
+// DecideApproval records the approver's decision for a pending approval.
+func (s *Service) DecideApproval(ctx context.Context, userID, approvalID int64, decision, comment string) (ApprovalDTO, error) {
+	if decision != ApprovalStatusApproved && decision != ApprovalStatusRejected {
+		return ApprovalDTO{}, response.BadRequest("decision 必须为 approved 或 rejected")
+	}
+	if utf8.RuneCountInString(comment) > maxApprovalCommentRunes {
+		return ApprovalDTO{}, response.BadRequest("comment 长度不能超过 500 个字符")
+	}
+	if approvalID <= 0 {
+		return ApprovalDTO{}, response.NotFound("审批不存在")
+	}
+	approval, err := s.repo.FindApprovalByID(ctx, approvalID)
+	if err != nil {
+		if errors.Is(err, ErrApprovalNotFound) || errors.Is(err, ErrNotFound) {
+			return ApprovalDTO{}, response.NotFound("审批不存在")
+		}
+		return ApprovalDTO{}, err
+	}
+	if approval.ApproverUserID != userID {
+		return ApprovalDTO{}, response.NotFound("审批不存在")
+	}
+	if approval.Status != ApprovalStatusPending {
+		return ApprovalDTO{}, response.Conflict("审批已处理")
+	}
+	run, err := s.repo.FindRun(ctx, approval.RunID)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return ApprovalDTO{}, response.Conflict("运行已结束，无法审批")
+		}
+		return ApprovalDTO{}, err
+	}
+	if run.Status != "pending" && run.Status != "running" {
+		return ApprovalDTO{}, response.Conflict("运行已结束，无法审批")
+	}
+	now := s.now().UTC()
+	updated, err := s.repo.UpdateApprovalDecision(ctx, approvalID, decision, comment, now)
+	if err != nil {
+		return ApprovalDTO{}, err
+	}
+	if !updated {
+		return ApprovalDTO{}, response.Conflict("审批已处理")
+	}
+	reloaded, err := s.repo.FindApprovalByID(ctx, approvalID)
+	if err != nil {
+		return ApprovalDTO{}, err
+	}
+	names, err := s.workflows.WorkflowNames(ctx, []int64{run.WorkflowID})
+	if err != nil {
+		return ApprovalDTO{}, err
+	}
+	return toApprovalDTO(reloaded, run.WorkflowID, names[run.WorkflowID]), nil
 }

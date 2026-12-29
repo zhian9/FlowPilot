@@ -1,0 +1,26 @@
+# VCS / editor metadata
+.git
+.gitignore
+.idea/
+.vscode/
+*.swp
+
+# Local secrets: runtime config comes from environment variables only
+**/.env
+**/.env.*
+!**/.env.example
+
+# Local build outputs and caches
+bin/
+tmp/
+*.exe
+*.test
+*.out
+coverage.*
+*.log
+.cache/
+vendor/
+
+# Docs / IDE config not needed to compile
+.golangci.yml
+README.md

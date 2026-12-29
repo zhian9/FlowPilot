@@ -78,6 +78,57 @@ backend/
 
    启动时会连接并探测四个依赖（失败即退出）；`/readyz` 每次实时探测，任一失败返回 503，`checks` 中给出错误摘要。MinIO 桶不存在时启动自动创建。同时启动 RunWorker 与 DocWorker（`DOC_WORKERS` 个消费协程，消费 `flowpilot:stream:docs`），收到 Ctrl+C / SIGTERM 后在 5 秒内优雅退出（后台 worker 最长等待 30 秒）。
 
+## 容器构建（Dockerfile）
+
+> 说明：开发机当前未安装 Docker，**以下镜像构建与运行命令尚未实际构建验证**（仅完成 Dockerfile 编写与 `CGO_ENABLED=0 GOOS=linux` 静态编译检查）；待 Docker 就绪后执行验证。
+
+- 文件：`backend/Dockerfile`（多阶段构建）、`backend/.dockerignore`（排除 `.env*`、本地构建产物、缓存、日志等；`.env` 不进入镜像）。
+- 构建阶段：`golang:1.24-alpine`（官方标签跟随 `1.24.x` 最新补丁，满足 `go.mod` 的 `go 1.24.1`；构建时 `GOTOOLCHAIN=local`、`CGO_ENABLED=0`，若基础镜像 Go 版本低于 1.24.1 会直接构建失败而不会联网下载 toolchain；如需固定版本可改用精确 tag 如 `golang:1.24.2-alpine`）。`-trimpath -ldflags="-s -w"` 分别产出静态二进制 `/app/server`（`./cmd/server`）与 `/app/migrate`（`./cmd/migrate`；迁移 SQL 已通过 `go:embed` 内嵌，无需单独复制 `migrations/`）。
+- 运行阶段：`alpine:3.20`，安装 `ca-certificates`（HTTPS 调用 LLM/Embedding/Qdrant/MinIO 所需）与 `tzdata`；非 root 用户 `flowpilot`（UID/GID 10001）运行；工作目录 `/app`；`EXPOSE 8080`；`HEALTHCHECK` 使用 busybox `wget -q -O /dev/null http://127.0.0.1:8080/healthz`；`ENTRYPOINT ["/app/server"]`。镜像内不含 `.env` 与 `configs/`，所有配置在运行时通过环境变量注入（变量清单与含义见 [`docs/architecture.md`](../docs/architecture.md) 第 10 节）。
+
+在仓库根目录构建：
+
+```bash
+docker build -f backend/Dockerfile -t flowpilot-backend ./backend
+```
+
+运行（环境变量通过 `--env-file` 或 `-e` 注入；`HTTP_ADDR` 默认为 `:8080`，容器内监听 8080 需映射端口）：
+
+```bash
+docker run --rm -p 8080:8080 --env-file backend/.env flowpilot-backend
+curl http://localhost:8080/healthz
+```
+
+数据库迁移（二选一）：
+
+1. 独立一次性容器执行迁移（推荐，镜像 `ENTRYPOINT` 为 `/app/server`，需用 `--entrypoint` 覆盖）：
+
+   ```bash
+   docker run --rm --env-file backend/.env --entrypoint /app/migrate flowpilot-backend up
+   # 回滚全部迁移（开发用）：
+   docker run --rm --env-file backend/.env --entrypoint /app/migrate flowpilot-backend down
+   ```
+
+   在 `docker compose` 中可作为一次性 service：
+
+   ```yaml
+   migrate:
+     image: flowpilot-backend
+     entrypoint: ["/app/migrate"]
+     command: ["up"]
+   ```
+
+2. 启动前执行迁移并启动服务（compose 中覆盖 `entrypoint` 与 `command`；注意 Docker 的 `command` 只覆盖 `CMD`，不会覆盖 `ENTRYPOINT`，因此需同时把 `entrypoint` 设为 `/bin/sh -c`）：
+
+   ```yaml
+   backend:
+     image: flowpilot-backend
+     entrypoint: ["/bin/sh", "-c"]
+     command: ["/app/migrate up && exec /app/server"]
+   ```
+
+   若希望镜像默认就能在启动前迁移，可在后续迭代改为 entrypoint 分发脚本；当前镜像按约定保持 `ENTRYPOINT ["/app/server"]`。
+
 ## 环境变量
 
 完整清单与含义见 [`docs/architecture.md`](../docs/architecture.md) 第 10 节，模板见 [`configs/.env.example`](configs/.env.example)。启动时 `internal/config` 一次性收集并报告所有配置错误，只输出变量名与原因，不输出密钥值。

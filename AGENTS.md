@@ -79,8 +79,8 @@ FlowPilot/
 
 ## 6. 第一版范围
 
-必须实现 6 种节点：`start`、`end`、`llm`、`condition`、`http`、`knowledge`。
-**不要**在第一版实现 `agent`、`human_approval`、`code` 节点（校验器以 `UNKNOWN_NODE_TYPE` 拒绝）。
+第一版必须实现 6 种节点：`start`、`end`、`llm`、`condition`、`http`、`knowledge`。
+第二版（进行中）新增 `agent` 节点（受限 Tool Calling，契约见 `docs/workflow-engine.md` 4.7 与 ADR-0007）；**不要**实现 `human_approval`、`code` 节点（校验器仍以 `UNKNOWN_NODE_TYPE` 拒绝）。
 其余"明确不做"的内容见 `docs/requirements.md` 第 3.2 节。新增想法先记录、不改当期范围。
 
 ## 7. 跨端共享约定

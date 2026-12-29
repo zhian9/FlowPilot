@@ -1,13 +1,13 @@
 # 04 工作流数据结构设计
 
-本文档定义：工作流定义 JSON（画布、节点、边）、6 种节点的配置与输出、模板与条件表达式、校验规则、执行语义、运行时错误码。它是后端 `engine/` 与 Web 编辑器的共同契约。
+本文档定义：工作流定义 JSON（画布、节点、边）、节点（第一版 6 种，第二版新增 `agent`）的配置与输出、模板与条件表达式、校验规则、执行语义、运行时错误码。它是后端 `engine/` 与 Web 编辑器的共同契约。
 
 ## 1. 设计原则
 
 1. **一份定义同时服务画布与引擎**：React Flow 需要的 `nodes[].position` 与引擎需要的 `nodes[].config / edges[]` 放在同一个 JSON 里；引擎忽略 `position` 和 `name` 等展示字段。
 2. **显式、可校验、可序列化**：不使用通用脚本语言（禁止 eval、JS 表达式、任意函数调用），模板与条件都是受限 DSL，可静态校验、可安全求值。详见 ADR-0006。
 3. **类型化节点配置**：每种节点有固定字段集合，未知字段在校验时报 `INVALID_CONFIG`（防拼写错误导致配置被静默忽略）。
-4. **YAGNI**：第一版只定义 6 种节点；`agent` / `human_approval` / `code` 是保留类型名，校验器以 `UNKNOWN_NODE_TYPE` 拒绝。
+4. **YAGNI**：第一版定义 6 种节点；第二版新增 `agent`（见 4.7）。`human_approval` / `code` 仍是保留类型名，校验器以 `UNKNOWN_NODE_TYPE` 拒绝。
 
 ## 2. 顶层结构
 
@@ -44,14 +44,14 @@
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | id | string | 是 | 唯一节点 ID。规则：`^[a-zA-Z][a-zA-Z0-9_]{0,31}$`，且不能是保留字 `run`、`sys`。React Flow 生成的 ID 可直接使用（如 `llm_a1b2`） |
-| type | string | 是 | `start` / `end` / `llm` / `condition` / `http` / `knowledge` |
+| type | string | 是 | `start` / `end` / `llm` / `condition` / `http` / `knowledge` / `agent`（第二版） |
 | name | string | 否 | 显示名，1～50 字符；缺省时后端/前端按类型给默认名（如"大语言模型"）。仅用于展示与日志 |
 | position | object | 否 | `{x: number, y: number}`，缺省 `{0,0}`；仅编辑器使用 |
 | timeoutMs | integer | 否 | 节点超时，范围 1000～300000；缺省取类型默认值（见下表） |
-| retry | object | 否 | `{maxAttempts: 1..3, backoffMs: 100..5000}`，缺省 `{1, 500}`；仅 `llm` / `http` / `knowledge` 生效，其他类型校验报 `INVALID_CONFIG` |
+| retry | object | 否 | `{maxAttempts: 1..3, backoffMs: 100..5000}`，缺省 `{1, 500}`；仅 `llm` / `http` / `knowledge` / `agent` 生效，其他类型校验报 `INVALID_CONFIG` |
 | config | object | 是 | 节点类型专属配置，见第 4 节 |
 
-各类型默认超时：`start` 5000ms，`end` 5000ms，`condition` 5000ms，`http` 30000ms，`llm` 120000ms，`knowledge` 30000ms。
+各类型默认超时：`start` 5000ms，`end` 5000ms，`condition` 5000ms，`http` 30000ms，`llm` 120000ms，`knowledge` 30000ms，`agent` 180000ms。
 
 重试策略：第 n 次重试（n 从 1 开始）前等待 `backoffMs * 2^(n-1)` 毫秒；只有执行器标记为可重试的错误才重试（见 7.3）。
 
@@ -263,6 +263,102 @@
   - `context` 的拼接格式固定为 `[{i}] (来源: {documentName}#{chunkIndex})\n{content}`，条目间以 `\n\n` 分隔；总长度超过 8000 字符时截断，并在末尾追加 `\n...(已截断)`。
 - 知识库不存在（已删除）或 embedding 配置缺失：`KNOWLEDGE_BASE_NOT_FOUND`（不可重试）；Qdrant/Embedding 网络错误：`KNOWLEDGE_RETRIEVE_FAILED`（可重试）。
 
+### 4.7 agent — Agent 自主工具调用节点（第二版）
+
+```json
+{
+  "id": "agent_1",
+  "type": "agent",
+  "name": "订单助手",
+  "timeoutMs": 180000,
+  "retry": { "maxAttempts": 2, "backoffMs": 1000 },
+  "config": {
+    "modelConfigId": 3,
+    "systemPrompt": "你是订单助手，需要时调用提供的工具。",
+    "userPrompt": "{{ start.question }}",
+    "temperature": 0.3,
+    "maxTokens": 1024,
+    "maxIterations": 5,
+    "tools": [
+      {
+        "type": "knowledge",
+        "name": "search_policy",
+        "description": "检索售后政策知识库",
+        "knowledgeBaseId": 1,
+        "topK": 4,
+        "scoreThreshold": 0
+      },
+      {
+        "type": "http",
+        "name": "query_order",
+        "description": "按订单号查询订单接口",
+        "method": "GET",
+        "url": "https://api.example.com/orders",
+        "headers": [],
+        "query": [{ "key": "orderId", "value": "{{ start.orderId }}" }],
+        "bodyType": "none",
+        "body": null,
+        "failOnHttpError": true
+      }
+    ]
+  }
+}
+```
+
+| 字段 | 必填 | 说明 |
+| --- | --- | --- |
+| modelConfigId | 是 | 引用当前用户的 `model_configs.id`，且 `kind=chat`；上游模型需支持 OpenAI 兼容 Tool Calling（不支持时按 `LLM_CALL_FAILED` 失败） |
+| systemPrompt | 否 | 系统提示词，模板，≤ 8000 字符 |
+| userPrompt | 是 | 用户提示词，模板，≤ 8000 字符 |
+| temperature | 否 | 0～2，默认 0.7（每次模型调用） |
+| maxTokens | 否 | 1～8192，默认 1024（每次模型调用） |
+| maxIterations | 否 | 1～10，默认 5：最多调用模型的轮数 |
+| tools | 否 | 0～5 项，缺省 `[]`；工具 `name` 在节点内唯一 |
+
+`tools[]` 通用字段：
+
+| 字段 | 必填 | 说明 |
+| --- | --- | --- |
+| name | 是 | `^[a-zA-Z_][a-zA-Z0-9_]{0,31}$`，模型可见的工具函数名，节点内唯一 |
+| description | 是 | 1～200 字符，提供给模型的工具描述 |
+| type | 是 | `knowledge` / `http` |
+
+**knowledge 工具**
+
+| 字段 | 必填 | 说明 |
+| --- | --- | --- |
+| knowledgeBaseId | 是 | 当前用户的 `knowledge_bases.id` |
+| topK | 否 | 1～10，默认 4 |
+| scoreThreshold | 否 | 0～1，默认 0 |
+
+- 暴露给模型的参数 schema：`{"type":"object","properties":{"query":{"type":"string","description":"检索查询文本"},"topK":{"type":"integer","minimum":1,"maximum":10}},"required":["query"]}`；`topK` 缺省取配置值。
+- 工具执行与 `knowledge` 节点相同（同 embedding 配置、Qdrant 检索、ctx 传递、context 截断 8000 字符）；成功结果为 JSON 字符串 `{"chunks":[...],"context":"..."}`。
+- 知识库/embedding 配置不可用返回 `{"error":{"code":"KNOWLEDGE_BASE_NOT_FOUND","message":"..."}}`，检索失败返回 `{"error":{"code":"KNOWLEDGE_RETRIEVE_FAILED","message":"..."}}`（作为工具结果交回模型，节点本身不因此失败）。
+
+**http 工具**
+
+| 字段 | 必填 | 说明 |
+| --- | --- | --- |
+| method / url / headers / query / bodyType / body / failOnHttpError | 同 4.5 http 节点 | 校验规则、模板规则、字段范围与 4.5 完全一致；`url` / `headers` / `query` / `body` 中的模板在节点执行开始时求值一次，所有轮次共用同一配置 |
+
+- 暴露给模型的参数 schema：`{"type":"object","properties":{"query":{"type":"object","additionalProperties":{"type":"string"},"description":"附加查询参数"},"body":{},"required":[]}}`。
+- `query`：键值对与配置求值后的 query 合并，同名键以模型提供的值为准；值转为字符串，`null` 忽略；合并后总数 > 20 返回参数错误工具结果。
+- `body`：`bodyType=none` 时不允许提供；`json` 时为任意 JSON 值；`text` 时为字符串；`form` 时为 `string -> string` 对象；违反返回参数错误工具结果。模型提供的 `query` / `body` 字符串**不做模板求值**，按字面量使用。
+- `url` 与 `headers` 只能来自节点配置，模型不能覆盖；运行时仍强制 SSRF 校验、最多 3 次重定向且每次重新校验、响应体 1MB 截断（与 4.5 相同）。
+- 成功结果为 JSON 字符串 `{"statusCode":...,"headers":...,"body":...,"truncated":...}`；请求失败、SSRF 拦截或 `failOnHttpError=true` 且状态码 ≥ 400 时返回 `{"error":{"code":"HTTP_REQUEST_FAILED"|"SSRF_BLOCKED","message":"..."}}`（作为工具结果交回模型，节点本身不因此失败）。
+
+- 边的 handle：入边 `in`，出边 `out`。
+- 节点运行 `input`（求值后）：`{modelConfigId, systemPrompt, userPrompt, temperature, maxTokens, maxIterations, tools: [已求值后的工具配置]}`（可能较大，落库按 64KB 截断）。
+- 节点输出：`{"text": "<最终文本>", "iterations": <模型调用轮数>, "toolCallCount": <已执行的工具调用总次数>}`。
+- 执行语义：
+  1. 解析模型配置（归属 + `kind=chat`）；缺失/不属于当前用户 → `MODEL_CONFIG_NOT_FOUND`（不可重试）。
+  2. 循环最多 `maxIterations` 轮：用 `systemPrompt`（非空时）、`userPrompt` 与工具 schema 调用 chat model。若响应不含 tool calls → 以响应文本作为最终文本成功结束（`iterations` 为已调用轮数）。若含 tool calls：若当前已是第 `maxIterations` 轮，**不执行**这些工具调用，直接失败 `AGENT_MAX_ITERATIONS`（不可重试）；否则按返回顺序逐个执行工具调用，将 assistant 消息（含 tool calls）与每个工具结果（`role=tool`，对应 `tool_call_id`，内容为上述 JSON 字符串）追加到消息序列后进入下一轮。
+  3. 未知工具名或工具参数非法：返回 `{"error":{"code":"TOOL_NOT_FOUND"|"TOOL_INVALID_ARGUMENTS","message":"..."}}` 工具结果，继续循环；不写入 `node_runs.error_code`。
+  4. 模型调用失败：`LLM_CALL_FAILED`，可重试判定同 `llm` 节点（网络/超时/429/5xx 可重试；400/401/403 不可重试）；`MODEL_CONFIG_NOT_FOUND` / `AGENT_MAX_ITERATIONS` 不可重试。
+  5. 节点重试会从第一轮重新执行整个 Agent 循环；HTTP 工具可能被重复调用（至少一次语义）。
+  6. 日志：每轮模型调用写 `info`（`Agent 第 n 轮模型调用完成`，字段 `iteration/promptTokens/completionTokens/toolCallCount`）；每次工具调用写 `info` 或 `warn`（`Agent 工具调用完成` / `Agent 工具调用失败`，字段 `iteration/tool/toolType/durationMs/errorCode?`）；不得记录 API Key、Authorization 头或完整请求体。
+  7. 整个节点受 `context.Context` 与节点超时控制；取消/超时语义与 `llm` 节点一致。
+
 ## 5. 边（Edge）
 
 ```json
@@ -300,7 +396,7 @@
 - 字符串中任何不匹配 `{{ 路径 }}` 语法的 `{{` 都视为语法错误（`TEMPLATE_SYNTAX`）；需要输出字面量 `{{` 时第一版不支持转义（提示词中请避免连续双花括号）。单个 `{` `}`（例如 JSON 示例）不受影响。
 - **作用域与依赖规则**：只能引用**祖先节点**（沿边反向可达）或 `run`；校验器对有向图做可达性判断，引用非祖先节点报 `NON_ANCESTOR_REF`。由此保证"节点被执行时，它引用的所有节点都一定已经成功执行"（因为被跳过的节点会跳过其所有后代，见第 7 节）。`end` 节点的引用还有支配（dominance）要求，见 7.2。
 
-允许使用模板的字段：`end.outputs[].value`、`llm.systemPrompt`、`llm.userPrompt`、`condition` 表达式中的 `left`/`right`、`http.url`、`http.headers[].value`、`http.query[].value`、`http.body` 的字符串叶子、`knowledge.query`。
+允许使用模板的字段：`end.outputs[].value`、`llm.systemPrompt`、`llm.userPrompt`、`condition` 表达式中的 `left`/`right`、`http.url`、`http.headers[].value`、`http.query[].value`、`http.body` 的字符串叶子、`knowledge.query`、`agent.systemPrompt`、`agent.userPrompt`，以及 `agent.tools[type=http]` 的 `url` / `headers[].value` / `query[].value` / `body` 字符串叶子。
 
 ### 6.2 条件表达式
 
@@ -347,7 +443,7 @@
 调度规则（对每个节点 v）：
 
 1. **可执行**：
-   - 普通节点（`start` / `llm` / `condition` / `http` / `knowledge`）：v 的所有入边都已解析，且**全部为 `fired`**（严格 AND 汇合）；`start` 无入边，恒满足。
+   - 普通节点（`start` / `llm` / `condition` / `http` / `knowledge` / `agent`）：v 的所有入边都已解析，且**全部为 `fired`**（严格 AND 汇合）；`start` 无入边，恒满足。
    - `end` 节点：v 的所有入边都已解析，且**至少一条为 `fired`**（OR 汇合）。允许 1～10 个 `end`，使条件分支可以各自结束自己的子图。
 2. **跳过**：v 的所有入边都已解析，但不满足上述可执行条件（至少一条入边为 `skipped`）→ 标记 `skipped`（`input` / `output` 为 null），其所有出边立即标为 `skipped`，并递归应用到后继节点。
 3. 否则 v 继续等待（尚有入边未解析）。
@@ -372,6 +468,7 @@
 | condition | `{expression: 左右值已求值的表达式树}` | `{result}` |
 | http | `{method, url, headers, query, body}` | `{statusCode, headers, body, truncated}` |
 | knowledge | `{knowledgeBaseId, query, topK, scoreThreshold}` | `{chunks, context}` |
+| agent | `{modelConfigId, systemPrompt, userPrompt, temperature, maxTokens, maxIterations, tools}`（tools 为求值后的工具配置） | `{text, iterations, toolCallCount}` |
 
 - `input` / `output` 序列化后超过 64KB 时截断为 `{"truncated": true, "preview": "<前 4KB 文本>"}`；output 截断时 `output_truncated=1`。
 
@@ -394,8 +491,9 @@
 | `TEMPLATE_RESOLVE_ERROR` | 否 | 所有含模板的 | 引用路径不存在/类型不可取字段/越界 |
 | `NODE_TIMEOUT` | 是 | 全部 | 节点执行超时 |
 | `NODE_EXECUTION_FAILED` | 否 | 全部 | 未归类的节点错误 |
-| `MODEL_CONFIG_NOT_FOUND` | 否 | llm | 模型配置不存在/不属于当前用户/kind 不符 |
-| `LLM_CALL_FAILED` | 是* | llm | 上游模型调用失败（*网络、超时、429、5xx 可重试；400/401/403 不可重试） |
+| `MODEL_CONFIG_NOT_FOUND` | 否 | llm / agent | 模型配置不存在/不属于当前用户/kind 不符 |
+| `LLM_CALL_FAILED` | 是* | llm / agent | 上游模型调用失败（*网络、超时、429、5xx 可重试；400/401/403 不可重试） |
+| `AGENT_MAX_ITERATIONS` | 否 | agent | 达到 `maxIterations` 轮后模型仍请求调用工具 |
 | `HTTP_REQUEST_FAILED` | 是* | http | 请求失败或 `failOnHttpError` 下状态码 ≥400（*网络、超时、429、5xx 可重试） |
 | `SSRF_BLOCKED` | 否 | http | 目标地址被安全策略拒绝 |
 | `KNOWLEDGE_BASE_NOT_FOUND` | 否 | knowledge | 知识库/向量模型配置不存在 |
@@ -423,7 +521,7 @@
 | `SIZE_EXCEEDED` | 定义 > 512KB，或节点 > 100，或边 > 200 |
 | `INVALID_NODE_ID` | 节点 ID 不匹配规则或是保留字 `run`/`sys` |
 | `DUPLICATE_NODE_ID` | 节点 ID 重复 |
-| `UNKNOWN_NODE_TYPE` | 不支持的节点类型（含 agent/human_approval/code） |
+| `UNKNOWN_NODE_TYPE` | 不支持的节点类型（含 human_approval/code） |
 | `INVALID_CONFIG` | 节点 config 字段缺失、类型/范围错误、出现未知字段、`retry` 用于不支持的类型等 |
 | `INVALID_HANDLE` | 边 handle 与节点类型不匹配；条件节点 true/false 出边不是各恰好一条 |
 | `EDGE_ENDPOINT_NOT_FOUND` | 边引用了不存在的节点 |
@@ -440,8 +538,8 @@
 | `TEMPLATE_SYNTAX` | 模板语法错误（路径中 `path` 指向具体字段） |
 | `NON_ANCESTOR_REF` | 引用节点不是祖先；或 `end` 节点引用了不支配该 `end` 的节点（存在一条从 `start` 到该 `end` 的路径不经过它，运行时可能被跳过） |
 | `INVALID_VARIABLE_REF` | 引用路径的根不是节点 ID 或 `run`；或引用了 `run` 不存在的字段 |
-| `MODEL_CONFIG_NOT_FOUND` | llm.config.modelConfigId 不存在 / 不属于当前用户 / kind ≠ chat |
-| `KNOWLEDGE_BASE_NOT_FOUND` | knowledge.config.knowledgeBaseId 不存在 / 不属于当前用户 |
+| `MODEL_CONFIG_NOT_FOUND` | llm / agent 的 `config.modelConfigId` 不存在 / 不属于当前用户 / kind ≠ chat |
+| `KNOWLEDGE_BASE_NOT_FOUND` | knowledge.config.knowledgeBaseId，或 agent.tools[type=knowledge].knowledgeBaseId 不存在 / 不属于当前用户 |
 | `INVALID_CONDITION` | 表达式结构非法（根不是 group、嵌套过深、叶子 > 20、运算符不支持、缺 right） |
 
 校验执行顺序：结构 → 大小 → 节点（ID、类型、config）→ 边 → 图（start/end 数量、连通性、环、handle 计数）→ 模板与引用（祖先 / end 支配）→ 资源引用（模型、知识库）。所有错误一次性返回（最多 100 条）。
@@ -523,4 +621,4 @@ cond_1 --false--> llm_2 → end_false
 
 - `schemaVersion` 用于未来不兼容变更；第一版只接受 `1`。
 - 新增可选字段（向后兼容）不升版本；新增节点类型在校验器与前端能力表中体现，不需要升版本。
-- `agent` / `human_approval` / `code` 作为第二版扩展预留，第一版校验器以 `UNKNOWN_NODE_TYPE` 拒绝。
+- 第二版已启用 `agent` 节点（见 4.7 与 ADR-0007）；`human_approval` / `code` 仍作为后续扩展预留，校验器以 `UNKNOWN_NODE_TYPE` 拒绝。

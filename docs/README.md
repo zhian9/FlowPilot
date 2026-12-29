@@ -29,6 +29,7 @@
 | [0004](./adr/0004-workflow-versioning.md) | 草稿 + 不可变发布版本 |
 | [0005](./adr/0005-dual-client-auth.md) | 双端认证：JWT + 微信小程序登录（小程序暂缓，契约保留） |
 | [0006](./adr/0006-no-general-script-engine.md) | 模板与条件使用受限表达式，不引入通用脚本引擎 |
+| [0007](./adr/0007-agent-node-tool-calling.md) | 第二版新增受限 Tool Calling 的 Agent 节点 |
 
 ## 阅读顺序建议
 
@@ -39,7 +40,7 @@
 
 ## 约定
 
-- 所有设计以"3～4 个月个人独立开发可完成"为前提，第一版不实现 Agent、Human Approval、Code 节点。
+- 所有设计以"3～4 个月个人独立开发可完成"为前提；第一版 6 种节点已交付，第二版已启动 `agent` 节点（见 ADR-0007 与 `workflow-engine.md` 4.7），Human Approval、Code 节点仍不在当前范围。
 - 文档中的枚举、字段名、错误码、接口路径均为代码与前端契约的来源；修改时按 `AGENTS.md` 第 11 节"变更流程"同步全部相关文档与实现。
 - 第三方库（Eino、Qdrant、MinIO 等）的具体包路径与 API 以开发时选定的版本为准；本文只约定边界与职责，不约定未经验证的函数签名。
 - 前后端可独立开发，但只以本目录的契约（`api/openapi.yaml`、`api/README.md`、`workflow-engine.md`）为准。

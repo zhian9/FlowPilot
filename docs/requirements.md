@@ -59,7 +59,7 @@ FlowPilot 是一个基于大语言模型的智能 Agent 工作流平台。用户
 
 | 项目 | 原因 / 计划 |
 | --- | --- |
-| Agent 节点（自主 Tool Calling） | 第二版扩展；第一版的数据结构保留类型位但校验器拒绝 |
+| Agent 节点（自主 Tool Calling） | 第二版扩展（已启动：契约见 `workflow-engine.md` 4.7 与 ADR-0007）；第一版校验器曾拒绝 |
 | Human Approval 节点、审批流 | 第二版扩展 |
 | Code 节点（受限代码执行） | 第二版扩展，安全成本高 |
 | Web 端拖拽之外的协作编辑、多人实时协同 | 个人毕业设计体量不考虑 |
@@ -253,3 +253,18 @@ FlowPilot 是一个基于大语言模型的智能 Agent 工作流平台。用户
 | 边状态 | 运行中每条边被解析为"已触发（fired）"或"已跳过（skipped）" |
 | 模板 | 节点配置字符串中的 `{{ ... }}` 变量引用语法 |
 | SSE | Server-Sent Events，Web 端实时接收运行事件 |
+
+## 9. 第二版功能需求（V2，进行中）
+
+### 9.1 V2-R1：Agent 自主工具调用节点
+
+契约与安全约束见 `workflow-engine.md` 4.7 与 ADR-0007。
+
+| 编号 | 优先级 | 需求 |
+| --- | --- | --- |
+| FR-AGENT-01 | M | 新增 `agent` 节点：引用一个 chat 模型配置，按 `maxIterations`（默认 5，1～10）循环调用模型与工具，输出 `{text, iterations, toolCallCount}` |
+| FR-AGENT-02 | M | 支持 0～5 个工具：`knowledge`（按 knowledgeBaseId 检索，模型提供 query/可选 topK）与 `http`（复用 HTTP 节点配置/模板/SSRF/截断约束，模型只可附加 query 与 body，不能改 URL/headers） |
+| FR-AGENT-03 | M | 工具错误（未知工具、参数非法、HTTP/SSRF/知识库错误）以 JSON 错误结果交回模型继续推理；模型调用失败或迭代超限（`AGENT_MAX_ITERATIONS`）使节点失败 |
+| FR-AGENT-04 | M | 校验器支持 `agent` 的配置、模板祖先引用、模型配置与工具知识库归属校验；`human_approval` / `code` 继续返回 `UNKNOWN_NODE_TYPE` |
+| FR-AGENT-05 | M | Web 编辑器提供 `agent` 节点面板、配置表单（工具列表编辑、变量选择器）、校验定位；Mock 与真实后端行为一致，并补充 E2E |
+| FR-AGENT-06 | S | 运行日志记录每轮模型调用（iteration/tokens/toolCallCount）与每次工具调用（iteration/tool/toolType/durationMs/errorCode?），不记录密钥与完整请求体 |

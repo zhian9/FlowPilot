@@ -140,8 +140,8 @@
 
 ### 4.3 模型配置
 
-- `kind`：`chat` / `embedding`；`provider`：`chat` 可用 `deepseek` / `openai_compatible`，`embedding` 仅 `openai_compatible`。
-- `baseUrl`：`http://` 或 `https://` 开头，≤ 255 字符；`provider=deepseek` 时可留空，后端补 `https://api.deepseek.com/v1`。
+- `kind`：`chat` / `embedding`；`provider`：`chat` 可用 `deepseek` / `openai_compatible` / `opencode_go`，`embedding` 可用 `openai_compatible` / `opencode_go`。
+- `baseUrl`：`http://` 或 `https://` 开头，≤ 255 字符；`provider=deepseek` 时可留空，后端补 `https://api.deepseek.com/v1`；`provider=opencode_go` 时可留空，后端补 `https://opencode.ai/inference/go/openai/v1`（OpenCode Go 的 OpenAI 兼容网关，chat 与 embedding 共用该 baseUrl）。`provider=opencode_go` 时后端发出的 chat 请求会自动附带 `User-Agent: FlowPilot/1.0` 与会话级 `x-opencode-session` 请求头（同一运行同一节点/同一次连通性测试保持稳定），embedding 请求附带同样的 `User-Agent`。
 - `apiKey`：创建必填，修改时省略或 null 表示不变；**任何接口都不返回明文**，仅返回 `apiKeyMasked`（形如 `sk-****abcd`）与 `apiKeyLast4`。
 - `dimensions`：`kind=embedding` 必填（1～8192）；`kind=chat` 时必须为 null。
 - `isDefault`：设为 true 时自动把同用户同 kind 的其他配置置 false。

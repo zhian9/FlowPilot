@@ -20,7 +20,7 @@
 
 ## 场景 B：条件分支 + 外部请求（已发布工作流由 Web 运行端触发）
 
-1. 新建工作流（如“订单助手”），导入 `docs/examples/workflow-b-condition-http.json`，替换 `modelConfigId` 为真实 ID（`http_1` 默认指向 `https://httpbin.org/anything`，可改为自己的公网接口；注意 HTTP 节点禁止访问回环/私网地址）。
+1. 新建工作流（如“订单助手”），导入 `docs/examples/workflow-b-condition-http.json`，替换 `modelConfigId` 为真实 ID（`http_1` 默认指向 `https://httpbin.org/anything`，可改为自己的公网接口；注意 HTTP 节点禁止访问回环/私网地址）。若使用推理型模型（如 OpenCode Go 的 `deepseek-v4.1-flash`），`llm_1` 的 `maxTokens: 16` 可能全部被推理过程消耗而导致输出为空，请将其调大（如 256～512）。
 2. 校验通过后发布。
 3. 在「已发布」页打开该工作流：
    - 输入“帮我查一下订单 12345 的物流” → 意图判断含“订单” → `true` 分支执行 `http_1`、`end_true`，`llm_2`、`end_false` 显示 `skipped`，输出包含请求 URL；

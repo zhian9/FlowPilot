@@ -4,7 +4,7 @@
 
 > 范围：第一版交付 **Web 端（后端 + Web）**；微信小程序暂缓到后续版本（`miniprogram/` 目录与相关 API 契约保留）。
 
-> 当前状态：后端 P0～P4 与 Web 前端（P0～P4 及收尾）已完成；已在 Windows 原生本地环境（MySQL 8 / Memurai（Redis 7 兼容）/ Qdrant / MinIO，无需 Docker）通过后端 `-tags=integration` 全量测试与真实后端 E2E 回归。Docker 容器化文件与 compose `app` profile 已就绪（本机未安装 Docker，尚未实际构建验证）；真实 LLM / Embedding 成功路径需配置有效 API Key 后验证（失败路径已验证）。设计与契约见 `docs/`。
+> 当前状态：后端 P0～P4 与 Web 前端（P0～P4 及收尾）已完成；已在 Windows 原生本地环境（MySQL 8 / Memurai（Redis 7 兼容）/ Qdrant / MinIO，无需 Docker）通过后端 `-tags=integration` 全量测试与真实后端 E2E 回归。Docker 容器化与 compose `app` profile（`make up-app`）已实际构建验证：6 个容器 healthy，Nginx 同源反代与 SSE 无缓冲正常。已使用 OpenCode Go（`provider=opencode_go`，对话 `deepseek-v4.1-flash` + 向量 `text-embedding-3-small` 1536 维）真实验证场景 A/B；取消、限流、40902 双窗口冲突、20MB 上传校验及每次运行的节点/运行生命周期日志均已完成验收。设计与契约见 `docs/`。
 
 ## 核心特性（第一版）
 
@@ -132,7 +132,9 @@ make down-app                        # 停止应用容器
 ```
 
 - `backend` 容器启动时先执行 `/app/migrate up`（幂等）再启动服务；`web` 镜像为 Nginx 托管的静态站点（`VITE_USE_MOCK=false`）。
-- 说明：当前离线开发机尚未安装 Docker Desktop，上述容器镜像与 compose 服务尚未实际构建验证；文件已按 P7 准备好，Docker 就绪后按此验证。
+- 已验证：`make up-app` 可构建 `flowpilot-backend` / `flowpilot-web` 镜像并启动全栈，Nginx 同源反代与 SSE 无缓冲正常。
+- 若本机已有原生 MySQL/Redis 占用 `3306`/`6379`，可在 `deploy/.env` 调整 `MYSQL_PORT` / `REDIS_PORT`（容器间仍通过服务名 `mysql:3306` / `redis:6379` 连接）。
+- 若 `minio/minio` 官方镜像暂时无法拉取，可使用可用的 MinIO 兼容镜像并本地 `docker tag <image> minio/minio:latest`，无需修改 compose 文件。
 
 ## 开发阶段
 

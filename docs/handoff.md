@@ -12,18 +12,23 @@
 | Web 前端 P0～P4 + 收尾（登录/模型配置/知识库/工作流列表/React Flow 编辑器/变量选择器/调试 SSE/运行记录/已发布/发布·下线·版本历史） | ✅ 完成 |
 | 本地真实依赖联调（Windows 原生：MySQL 8 + Memurai(Redis 7 兼容) + Qdrant + MinIO，无 Docker） | ✅ 通过：后端 `-tags=integration` 全量测试、前端 Mock E2E 6/6、真实后端 E2E 5/5、条件分支/知识库流水线真实栈冒烟 |
 | 微信小程序 | ⏸ 暂缓（契约与 `miniprogram/` 占位保留） |
-| Docker 容器化（`backend/Dockerfile`、`web/Dockerfile` + `nginx.conf`、compose `app` profile、`make up-app`） | 📦 文件已就绪，**未实际构建验证**（机器 1 无 Docker） |
-| 真实 LLM / Embedding 成功路径（场景 A 完整链路） | ⏳ 待配置有效 API Key 后验证（失败路径已验证） |
+| Docker 容器化（`backend/Dockerfile`、`web/Dockerfile` + `nginx.conf`、compose `app` profile、`make up-app`） | ✅ 已实际构建验证（Docker Desktop）：6 容器 healthy；Nginx 同源反代、SSE 无缓冲、真实后端 E2E 5/5 |
+| OpenCode Go 供应商支持（`provider=opencode_go`，chat/embedding） | ✅ 契约、后端、Web 完成（提交 `b27e21f`、`277f91e`） |
+| 每次运行的节点/运行生命周期日志（含快速成功运行） | ✅ 完成（提交 `40d710b`），SSE `run.log` 同步推送 |
+| 真实 LLM / Embedding 成功路径（场景 A/B 完整链路） | ✅ 已用 OpenCode Go 实测：`deepseek-v4.1-flash` + `text-embedding-3-small`(1536 维) 跑通知识库检索问答与条件分支，并发布运行成功 |
 
-最近提交：`b36d174 docs: 更新 README 当前状态`、`83d6054 web: 真实后端回归 E2E`、`16a460b backend: 仓储归属校验 + 集成测试修复`。
+最近提交：`40d710b backend: 每次运行输出节点与运行生命周期日志`、`b27e21f backend: 支持 OpenCode Go 模型供应商`、`277f91e web: 模型配置支持 opencode_go 供应商与默认 Base URL`（均未 push）。
 
 ## 2. 待办清单（按优先级）
 
-1. **场景 A 真实 AI 验证**：配置可用的 chat 模型（DeepSeek 或 OpenAI 兼容）与 embedding 模型（OpenAI 兼容，如硅基流动 BGE-M3，记下 dimensions）→ 上传 `docs/examples/refund-policy.md` 等到 `ready` → 检索命中 → 导入 `docs/examples/workflow-a-kb-qa.json` 跑通 `start → knowledge → llm → end`。
-2. **Docker 路径验证**（有 Docker 的机器）：`cp deploy/.env.example deploy/.env` → `make up-app` → 浏览器访问 `http://localhost:8088` 走场景 A/B/C；验证 Nginx 反代与 SSE（`/api/v1/runs/{id}/events` 不缓冲）。
-3. 可选补充真实栈验证：`POST /runs/{id}/cancel` 取消、限流 `42901`、40902 双窗口冲突 UI、20MB 上传服务端校验。
-4. 可选体验项：快速成功的运行目前不产生 `run_logs`（前端显示"暂无日志"），如需每次运行都有节点日志可后续增强。
-5. 之后才是第二版扩展（Agent 节点、人工审批、Code 节点等，见 `docs/requirements.md` 3.2）。
+1. ~~**场景 A 真实 AI 验证**~~ ✅ 已完成（2026-12-29，OpenCode Go：`deepseek-v4.1-flash` + `text-embedding-3-small` 1536 维）：上传 `refund-policy.md` → `ready` → 检索命中 → `workflow-a-kb-qa.json` 调试运行成功并发布；场景 B 条件分支（true/false 两分支 + httpbin）也已用 `demo_user` 触发已发布运行验证。
+   - 注意：`deepseek-v4.1-flash` 为推理模型，场景 B 的 `llm_1.maxTokens: 16` 会被推理 token 占满导致输出为空，需调大到 256～512（已在 `docs/demo-walkthrough.md` 说明）。
+2. ~~**Docker 路径验证**~~ ✅ 已完成：Docker Desktop 下 `make up-app` 构建 `flowpilot-backend` / `flowpilot-web` 成功，6 容器 healthy；已通过 `http://localhost:8088` 验证 Nginx 同源反代、SSE 无缓冲实时事件、注册登录、真实后端 E2E 5/5、场景 A/B API 全链路。本机原生 MySQL/Redis 占用了 3306/6379，故 `deploy/.env` 将 Docker 中间件映射到 3307/6380（不入库）。
+3. ~~可选补充真实栈验证~~ ✅ 已完成：取消运行（251ms 进入 `canceled`，在途节点 `canceled`、未开始节点 `pending`，二次取消 `40901`）；限流 `42901`（同一用户名第 6 次登录失败；并发第 3 个运行）；40902 双窗口 UI（冲突横幅、停止自动保存、保存按钮禁用、重新加载服务端草稿恢复）；21MB 上传返回 `400/40001`（提示"文件大小不能超过 20MB"）。
+4. ~~可选体验项：快速成功运行无 `run_logs`~~ ✅ 已完成（提交 `40d710b`）：scheduler 输出节点生命周期日志，worker 输出运行开始/结束日志，SSE 同步推送 `run.log`。
+5. 待办：本地提交尚未 push 到 `origin/main`（`277f91e`、`b27e21f`、`40d710b` 及 docs 状态同步提交）。
+6. 本轮验收未重跑需要本机中间件的 `go test -tags=integration ./...`（Docker 中间件映射端口与默认 3306/6379 不同）；按需可在原生/默认端口环境补跑。单元与竞态测试、真实栈与 E2E 均已通过。
+7. 之后才是第二版扩展（Agent 节点、人工审批、Code 节点等，见 `docs/requirements.md` 3.2）。
 
 ## 3. 机器 1（已跑通的参考环境，Windows 11）
 
@@ -119,5 +124,8 @@ Orca 内用 Agent 间邮件（`orca orchestration send/check/reply`）沟通；�
 | `MinIO` 在 Windows 下载 410 | 见 4.3 路线 B：复制机器 1 的 `minio.exe` 或改用 Docker/其他 S3 兼容服务 |
 | 前端看到的是假数据 | 开发默认 `VITE_USE_MOCK=true`；联调真实后端要 `VITE_USE_MOCK=false pnpm dev` |
 | 无真实 API Key 时知识库文档 `failed`、检索 `50301`、模型测试 `ok=false` | 预期行为（失败路径已按契约实现）；配置真实 Key 后验证成功路径 |
-| 没有每次运行日志（极简 start→end 运行 `run_logs` 为空） | 已知现象，非契约违背，按需后续增强 |
+| 推理型模型在场景 B 意图判断输出为空 | `workflow-b-condition-http.json` 的 `llm_1.maxTokens=16` 被推理 token 消耗；调大到 256～512 后正常（已同步 `docs/demo-walkthrough.md`） |
+| Docker 中间件端口与本机原生服务冲突 | 在 `deploy/.env` 设置 `MYSQL_PORT` / `REDIS_PORT`（如 3307/6380）；后端容器内仍走 `mysql:3306` / `redis:6379` |
+| `minio/minio` 官方镜像无法拉取 | 使用可用 MinIO 兼容镜像并本地 `docker tag <image> minio/minio:latest`，compose 无需修改 |
+| OpenCode Go 调用报 405 | baseUrl 必须为 `https://opencode.ai/inference/go/openai/v1`（或留空由后端补齐）；`https://opencode.ai/go` 不是 API 地址 |
 | 手工跑过一次后端口被占 | 上一进程仍占用 8080/5173/6333；结束对应进程（或改配置端口）再启动 |

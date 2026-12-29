@@ -65,7 +65,7 @@ workflow_runs N─1 workflow_versions (可空，debug 运行无版本)
 | user_id | BIGINT UNSIGNED | N | — | 归属用户 |
 | name | VARCHAR(64) | N | — | 显示名，用户内唯一 |
 | kind | VARCHAR(16) | N | — | `chat` / `embedding` |
-| provider | VARCHAR(32) | N | — | `deepseek` / `openai_compatible` |
+| provider | VARCHAR(32) | N | — | `deepseek` / `openai_compatible` / `opencode_go` |
 | base_url | VARCHAR(255) | N | — | 例如 `https://api.deepseek.com/v1` |
 | model | VARCHAR(128) | N | — | 模型名，例如 `deepseek-chat`、`BAAI/bge-m3` |
 | api_key_cipher | VARBINARY(1024) | N | — | AES-256-GCM 加密后的 base64 文本（含 nonce 前缀） |

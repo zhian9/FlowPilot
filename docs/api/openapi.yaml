@@ -1374,7 +1374,7 @@ components:
         id: { type: integer, format: int64, example: 3 }
         name: { type: string, example: DeepSeek 对话 }
         kind: { type: string, enum: [chat, embedding] }
-        provider: { type: string, enum: [deepseek, openai_compatible] }
+        provider: { type: string, enum: [deepseek, openai_compatible, opencode_go] }
         baseUrl: { type: string, example: "https://api.deepseek.com/v1" }
         model: { type: string, example: deepseek-chat }
         apiKeyMasked: { type: string, example: "sk-****abcd" }
@@ -1389,11 +1389,11 @@ components:
       properties:
         name: { type: string, minLength: 1, maxLength: 64, example: DeepSeek 对话 }
         kind: { type: string, enum: [chat, embedding] }
-        provider: { type: string, enum: [deepseek, openai_compatible] }
+        provider: { type: string, enum: [deepseek, openai_compatible, opencode_go] }
         baseUrl:
           type: string
           maxLength: 255
-          description: http:// 或 https:// 开头；provider=deepseek 时可省略（后端补 https://api.deepseek.com/v1）
+          description: http:// 或 https:// 开头；provider=deepseek 时可省略（后端补 https://api.deepseek.com/v1）；provider=opencode_go 时可省略（后端补 https://opencode.ai/inference/go/openai/v1）
           example: "https://api.deepseek.com/v1"
         model: { type: string, minLength: 1, maxLength: 128, example: deepseek-chat }
         apiKey: { type: string, minLength: 1, maxLength: 512, example: "sk-xxxxxxxx" }
@@ -1410,7 +1410,7 @@ components:
       description: 所有字段可选；apiKey 省略或 null 表示不修改
       properties:
         name: { type: string, minLength: 1, maxLength: 64 }
-        provider: { type: string, enum: [deepseek, openai_compatible] }
+        provider: { type: string, enum: [deepseek, openai_compatible, opencode_go] }
         baseUrl: { type: string, maxLength: 255 }
         model: { type: string, minLength: 1, maxLength: 128 }
         apiKey: { type: string, nullable: true, minLength: 1, maxLength: 512 }

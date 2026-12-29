@@ -11,6 +11,8 @@ import type { ValidationError } from '@/api/types'
 import {
   CONDITION_OPERATORS,
   DEFINITION_LIMITS,
+  computeDominators,
+  strictlyDominates,
   EDGE_ID_PATTERN,
   HANDLE,
   HTTP_BODY_TYPES,
@@ -673,7 +675,13 @@ export function validateWorkflowDefinition(
     }
   }
 
-  // 6. 模板与引用：只允许引用祖先节点或 run；end 不能引用可能被跳过的节点
+  // 6. 模板与引用：只允许引用祖先节点或 run；end 只能引用支配它的祖先节点
+  // 支配关系（end.outputs 引用要求）：dom(start)={start}；dom(n)={n} ∪ ⋂ dom(p)
+  const dominators = computeDominators(
+    nodes.filter((node) => node.id).map((node) => ({ id: node.id, type: node.type })),
+    validEdges.map((edge) => ({ source: edge.source, target: edge.target })),
+  )
+
   const ancestorCache = new Map<string, Set<string>>()
   const reverseAdj = new Map<string, string[]>()
   for (const edge of validEdges) {
@@ -764,18 +772,13 @@ export function validateWorkflowDefinition(
           )
           continue
         }
-        if (type === 'end') {
-          const rootHasConditionAncestor = [...getAncestors(root)].some(
-            (ancestorId) => nodeById.get(ancestorId)?.type === 'condition',
+        if (type === 'end' && !strictlyDominates(dominators, root, id)) {
+          push(
+            makeError('NON_ANCESTOR_REF', `结束节点只能引用支配它的祖先节点：${root} 不支配 ${id}`, {
+              nodeId: id,
+              path: fullPath,
+            }),
           )
-          if (rootHasConditionAncestor) {
-            push(
-              makeError('NON_ANCESTOR_REF', `end 不能引用可能被跳过的节点：${root}`, {
-                nodeId: id,
-                path: fullPath,
-              }),
-            )
-          }
         }
       }
       // 未被合法语法匹配的 "{{" 视为语法错误

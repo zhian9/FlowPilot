@@ -93,7 +93,7 @@ describe('normalizeValidation', () => {
       { code: 'INVALID_HANDLE', edgeId: 'e2', message: 'handle 不对' },
       { code: 'MISSING_END', message: '缺少结束节点' },
       { code: 'INVALID_CONFIG', nodeId: 'llm_1', message: '缺少 modelConfigId' },
-      { code: 'NON_ANCESTOR_REF', nodeId: null, edgeId: null, path: 'nodes[2].config.outputs[0]', message: '引用了可能被跳过的节点' },
+      { code: 'NON_ANCESTOR_REF', nodeId: null, edgeId: null, path: 'nodes[2].config.outputs[0]', message: 'end 引用了不支配它的节点' },
     ]
 
     const normalized = normalizeValidation(errors, definition)

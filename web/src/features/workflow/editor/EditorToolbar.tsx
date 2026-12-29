@@ -1,4 +1,4 @@
-import { ArrowLeft, Loader2, Save, ShieldCheck } from 'lucide-react'
+import { ArrowLeft, Loader2, Play, Save, ShieldCheck } from 'lucide-react'
 
 import type { WorkflowStatus } from '@/api'
 import { Badge } from '@/components/ui/badge'
@@ -16,6 +16,8 @@ interface EditorToolbarProps {
   validating: boolean
   validationPanelOpen: boolean
   onToggleValidationPanel: () => void
+  debugOpen: boolean
+  onToggleDebug: () => void
 }
 
 function SaveStatusIndicator() {
@@ -72,6 +74,8 @@ export function EditorToolbar({
   validating,
   validationPanelOpen,
   onToggleValidationPanel,
+  debugOpen,
+  onToggleDebug,
 }: EditorToolbarProps) {
   const revision = useEditorStore((state) => state.revision)
   const saveState = useEditorStore((state) => state.saveState)
@@ -112,6 +116,17 @@ export function EditorToolbar({
       <div className="flex shrink-0 items-center gap-2">
         <SaveStatusIndicator />
         <div className="mx-1 h-5 w-px bg-border" />
+        <Button
+          type="button"
+          variant={debugOpen ? 'secondary' : 'outline'}
+          size="sm"
+          onClick={onToggleDebug}
+          aria-pressed={debugOpen}
+          data-testid="editor-debug"
+        >
+          <Play />
+          调试
+        </Button>
         <Button
           type="button"
           variant={validationPanelOpen ? 'secondary' : 'outline'}

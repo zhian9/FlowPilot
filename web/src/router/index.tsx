@@ -2,11 +2,13 @@ import { Navigate, createBrowserRouter } from 'react-router-dom'
 
 import { LoginPage } from '@/features/auth/LoginPage'
 import { RegisterPage } from '@/features/auth/RegisterPage'
+import { RunDetailPage } from '@/features/execution/RunDetailPage'
+import { RunsPage } from '@/features/execution/RunsPage'
 import { KnowledgePage } from '@/features/knowledge/KnowledgePage'
 import { ModelConfigsPage } from '@/features/model-configs/ModelConfigsPage'
 import { NotFoundPage } from '@/features/not-found/NotFoundPage'
 import { PublishedPage } from '@/features/published/PublishedPage'
-import { RunsPage } from '@/features/runs/RunsPage'
+import { PublishedWorkflowDetailPage } from '@/features/published/PublishedWorkflowDetailPage'
 import { WorkflowEditorPage } from '@/features/workflow/editor/WorkflowEditorPage'
 import { WorkflowsPage } from '@/features/workflows/WorkflowsPage'
 import { AppLayout } from '@/layouts/AppLayout'
@@ -39,7 +41,9 @@ export const router = createBrowserRouter([
           { index: true, element: <Navigate to="/workflows" replace /> },
           { path: 'workflows', element: <WorkflowsPage /> },
           { path: 'published', element: <PublishedPage /> },
+          { path: 'published/:id', element: <PublishedWorkflowDetailPage /> },
           { path: 'runs', element: <RunsPage /> },
+          { path: 'runs/:id', element: <RunDetailPage /> },
           { path: 'knowledge', element: <KnowledgePage /> },
           { path: 'models', element: <ModelConfigsPage /> },
         ],

@@ -32,7 +32,7 @@ describe('mock workflow validator', () => {
     expect(error?.nodeId).toBe('llm_1')
   })
 
-  it('end 引用可能被跳过的节点返回 NON_ANCESTOR_REF', () => {
+  it('条件分支各自的 end 引用本分支内节点（支配关系）合法', () => {
     const def = createDefaultDefinition()
     def.nodes = [
       {
@@ -84,8 +84,97 @@ describe('mock workflow validator', () => {
       { id: 'e4', source: 'cond_1', sourceHandle: 'false', target: 'end_false', targetHandle: 'in' },
     ]
     const errors = validateWorkflowDefinition(def, ctx)
+    expect(errors).toEqual([])
+  })
+
+  it('两个分支汇入同一 end 时引用分支内节点返回 NON_ANCESTOR_REF', () => {
+    const def = createDefaultDefinition()
+    const httpConfig = {
+      method: 'GET',
+      url: 'https://example.com/orders',
+      headers: [],
+      query: [],
+      bodyType: 'none',
+      body: null,
+      failOnHttpError: true,
+    }
+    def.nodes = [
+      {
+        id: 'start_1',
+        type: 'start',
+        name: '开始',
+        config: { inputs: [{ name: 'query', type: 'string', required: true, description: '' }] },
+      },
+      {
+        id: 'cond_1',
+        type: 'condition',
+        name: '条件',
+        config: {
+          expression: {
+            type: 'group',
+            logic: 'and',
+            conditions: [{ type: 'condition', left: '{{ start_1.query }}', operator: 'is_empty' }],
+          },
+        },
+      },
+      { id: 'http_t', type: 'http', name: 'http_t', config: httpConfig },
+      { id: 'http_f', type: 'http', name: 'http_f', config: httpConfig },
+      {
+        id: 'end_1',
+        type: 'end',
+        name: '汇合结束',
+        config: { outputs: [{ name: 'answer', value: '{{ http_t.body }}' }] },
+      },
+    ] as typeof def.nodes
+    def.edges = [
+      { id: 'e1', source: 'start_1', sourceHandle: 'out', target: 'cond_1', targetHandle: 'in' },
+      { id: 'e2', source: 'cond_1', sourceHandle: 'true', target: 'http_t', targetHandle: 'in' },
+      { id: 'e3', source: 'cond_1', sourceHandle: 'false', target: 'http_f', targetHandle: 'in' },
+      { id: 'e4', source: 'http_t', sourceHandle: 'out', target: 'end_1', targetHandle: 'in' },
+      { id: 'e5', source: 'http_f', sourceHandle: 'out', target: 'end_1', targetHandle: 'in' },
+    ]
+    const errors = validateWorkflowDefinition(def, ctx)
     expect(errors).toHaveLength(1)
-    expect(errors[0]).toMatchObject({ code: 'NON_ANCESTOR_REF', nodeId: 'end_true' })
+    expect(errors[0]).toMatchObject({ code: 'NON_ANCESTOR_REF', nodeId: 'end_1' })
+  })
+
+  it('分支 end 引用其他分支或分支前的非支配节点返回 NON_ANCESTOR_REF', () => {
+    const def = createDefaultDefinition()
+    def.nodes = [
+      {
+        id: 'start_1',
+        type: 'start',
+        config: { inputs: [{ name: 'query', type: 'string', required: true, description: '' }] },
+      },
+      {
+        id: 'cond_1',
+        type: 'condition',
+        config: {
+          expression: {
+            type: 'group',
+            logic: 'and',
+            conditions: [{ type: 'condition', left: '{{ start_1.query }}', operator: 'is_empty' }],
+          },
+        },
+      },
+      { id: 'llm_1', type: 'llm', config: { modelConfigId: 1, userPrompt: '{{ start_1.query }}' } },
+      { id: 'llm_2', type: 'llm', config: { modelConfigId: 1, userPrompt: '{{ start_1.query }}' } },
+      {
+        id: 'end_true',
+        type: 'end',
+        config: { outputs: [{ name: 'answer', value: '{{ llm_1.text }}{{ llm_2.text }}' }] },
+      },
+      { id: 'end_false', type: 'end', config: { outputs: [{ name: 'result', value: '' }] } },
+    ] as typeof def.nodes
+    def.edges = [
+      { id: 'e1', source: 'start_1', sourceHandle: 'out', target: 'cond_1', targetHandle: 'in' },
+      { id: 'e2', source: 'cond_1', sourceHandle: 'true', target: 'llm_1', targetHandle: 'in' },
+      { id: 'e3', source: 'llm_1', sourceHandle: 'out', target: 'end_true', targetHandle: 'in' },
+      { id: 'e4', source: 'cond_1', sourceHandle: 'false', target: 'llm_2', targetHandle: 'in' },
+      { id: 'e5', source: 'llm_2', sourceHandle: 'out', target: 'end_false', targetHandle: 'in' },
+    ]
+    const errors = validateWorkflowDefinition(def, ctx)
+    expect(errors.some((e) => e.code === 'NON_ANCESTOR_REF' && e.nodeId === 'end_true')).toBe(true)
   })
 
   it('存在环时返回 GRAPH_CYCLE', () => {

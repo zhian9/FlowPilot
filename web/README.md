@@ -70,13 +70,18 @@ web/
 │   │   ├── errors.ts             # ApiError 与错误信息提取
 │   │   ├── tokens.ts             # Token 存储（localStorage + 跨标签页同步）
 │   │   ├── types.ts              # openapi.yaml 对应的全部请求/响应类型与枚举
-│   │   ├── auth.ts / users.ts / modelConfigs.ts / workflows.ts
+│   │   ├── sse.ts                # fetch 事件流（带 Authorization、40102 刷新重连）+ parseSseStream 解析器
+│   │   ├── auth.ts / users.ts / modelConfigs.ts / workflows.ts / runs.ts
+│   │   ├── publishedWorkflows.ts / knowledgeBases.ts
 │   │   └── index.ts
 │   ├── mocks/                    # MSW Mock（仅开发/演示）
-│   │   ├── db.ts                 # localStorage 持久化的最小 Mock 数据（用户、模型配置、工作流、版本）
+│   │   ├── db.ts                 # localStorage 持久化的最小 Mock 数据（用户、模型配置、工作流、版本、运行、日志）
 │   │   ├── handlers.ts           # 健康检查、认证、用户、模型配置处理器（汇总各模块）
 │   │   ├── workflowHandlers.ts   # 工作流、草稿、校验、发布、下线、版本、复制
-│   │   ├── workflow-validator.ts # Mock 专用轻量校验器（结构/图/模板引用/模型引用）
+│   │   ├── workflow-validator.ts # Mock 专用轻量校验器（结构/图/模板引用/支配关系/模型引用）
+│   │   ├── runHandlers.ts        # 运行创建/列表/详情/日志/取消、SSE 事件流、已发布工作流、知识库列表
+│   │   ├── run-simulator.ts      # Mock 运行模拟器（执行计划、按时间推进、模板/条件求值、事件生成）
+│   │   ├── runEvents.ts          # Mock 运行事件总线（SSE 订阅/广播）
 │   │   ├── utils.ts              # 信封、Mock Token、鉴权、序列化
 │   │   └── browser.ts
 │   ├── stores/auth.ts            # 登录态（Zustand）
@@ -87,14 +92,14 @@ web/
 │   ├── features/
 │   │   ├── auth/                 # 登录、注册页
 │   │   ├── workflows/            # 工作流列表页（搜索/筛选/分页/创建/复制/删除）
-│   │   ├── published/            # 已发布工作流（P3 占位）
-│   │   ├── runs/                 # 运行记录（P3 占位）
+│   │   ├── execution/            # 执行相关：状态徽标、JsonView、RunLogList、RunInputForm、useRunStream、RunLivePanel、RunsPage、RunDetailPage
+│   │   ├── published/            # 已发布工作流列表（/published）与详情/运行页（/published/:id）
 │   │   ├── knowledge/            # 知识库（P4 占位）
 │   │   ├── model-configs/        # 模型配置（列表、筛选、表单对话框、删除确认、连通性测试）
 │   │   ├── not-found/
 │   │   └── workflow/
-│   │       ├── definition/       # 定义类型、常量、默认定义、↔ React Flow 转换、校验映射、连线规则（纯函数 + Vitest）
-│   │       └── editor/           # React Flow 编辑器：store、画布、节点/边、节点面板、配置面板占位、校验面板、工具栏、自动保存
+│   │       ├── definition/       # 定义类型、常量、默认定义、↔ React Flow 转换、校验映射、连线规则、模板检查、运行输入、条件树、变量候选、支配关系（纯函数 + Vitest）
+│   │       └── editor/           # React Flow 编辑器：store、画布、节点/边、节点面板、配置面板与 forms/*、TemplateField（变量选择器）、DebugPanel、校验面板、工具栏、自动保存
 │   ├── lib/                      # cn、运行环境开关、时间/耗时格式化
 │   └── vite-env.d.ts
 ├── components.json               # shadcn/ui 配置
@@ -113,8 +118,10 @@ web/
 | `/` | 重定向到 `/workflows` | 需登录 |
 | `/workflows` | 我的工作流（搜索、状态筛选、分页、创建/复制/删除、进入编辑器） | 需登录 |
 | `/workflows/:id/edit` | 工作流编辑器（全屏布局，React Flow 画布） | 需登录（仅所有者，越权返回 40401） |
-| `/published` | 已发布工作流（占位） | 需登录 |
-| `/runs` | 运行记录（占位） | 需登录 |
+| `/published` | 已发布工作流列表（关键字搜索、分页） | 需登录 |
+| `/published/:id` | 已发布工作流详情与运行（动态参数表单 + 实时进度/结果） | 需登录 |
+| `/runs` | 运行记录（按工作流/状态/范围筛选、分页） | 需登录 |
+| `/runs/:id` | 运行详情（节点时间线、输入输出、日志、取消；运行中实时刷新） | 需登录（所有者或触发者，否则 40401） |
 | `/knowledge` | 知识库（占位） | 需登录 |
 | `/models` | 模型配置（列表、按 kind 筛选、创建/编辑、删除、连通性测试） | 需登录 |
 | `*` | 404 | 公开 |
@@ -137,10 +144,14 @@ web/
   - 健康检查：`GET /healthz`、`GET /readyz`；
   - 认证与用户：`POST /auth/register`、`POST /auth/login`、`POST /auth/refresh`、`POST /auth/logout`、`POST /auth/wechat/login`（固定 50301）、`GET/PATCH /users/me`；
   - 模型配置：`GET/POST /model-configs`、`GET/PATCH/DELETE /model-configs/{id}`、`POST /model-configs/{id}/test`；
-  - 工作流：`GET/POST /workflows`、`GET/PATCH/DELETE /workflows/{id}`、`GET/PUT /workflows/{id}/draft`、`POST /workflows/{id}/validate`、`POST /workflows/{id}/publish`、`POST /workflows/{id}/offline`、`GET /workflows/{id}/versions`、`GET /workflows/{id}/versions/{version}`、`POST /workflows/{id}/duplicate`。
+  - 工作流：`GET/POST /workflows`、`GET/PATCH/DELETE /workflows/{id}`、`GET/PUT /workflows/{id}/draft`、`POST /workflows/{id}/validate`、`POST /workflows/{id}/publish`、`POST /workflows/{id}/offline`、`GET /workflows/{id}/versions`、`GET /workflows/{id}/versions/{version}`、`POST /workflows/{id}/duplicate`；
+  - 运行：`POST /workflows/{id}/runs`、`GET /runs`、`GET /runs/{id}`、`GET /runs/{id}/logs`、`GET /runs/{id}/events`（SSE 流式响应）、`POST /runs/{id}/cancel`；
+  - 已发布 / 下拉数据：`GET /published-workflows`、`GET /published-workflows/{id}`、`GET /knowledge-bases`（当前返回空列表，知识库 Mock 随 P4 补充）。
 - Mock 响应遵循契约：信封格式、HTTP 状态码与业务错误码（40001/40002/40101/40102/40401/40901/40902/50301）。
 - 工作流 Mock 的校验器（`src/mocks/workflow-validator.ts`）是**轻量实现**，用于在真实后端校验器就绪前演示错误结构：覆盖结构、节点/边基础规则、start/end 数量、连通性、环、条件句柄计数、模板引用（祖先 / end 必然执行）、llm 模型引用等；后端校验器是最终权威。
 - 草稿保存 Mock 按乐观锁校验 `revision`，不一致返回 `40902`；发布前对草稿做校验，不通过返回 `40002` 且 `data.errors` 为校验错误列表。
+- 运行 Mock（`run-simulator.ts`）：创建运行时根据定义生成确定性的"执行计划"（start → 就绪节点顺序执行；condition 按表达式求值选择 true/false 分支；end 为 OR 汇合；失败快速终止；多 end 取字典序最小者），按时间（约每 0.5～0.7 秒一个节点）推进，生成与契约一致的 `nodeRuns` 与 `runLogs`；读取运行/日志/列表时也会推进。URL 含 `mock-fail` 的 http 节点模拟 `HTTP_REQUEST_FAILED`；引用不存在模型配置的 llm 节点模拟 `MODEL_CONFIG_NOT_FOUND`。
+- SSE Mock：`GET /runs/{id}/events` 返回真实 `text/event-stream` 的 `ReadableStream`，依次推送 `run.snapshot`、`run.started`、`node.started`、`node.finished`、`run.log`、`run.finished`，与真实后端帧格式一致；客户端 SSE 不可用时自动降级为 1 秒轮询。
 - 连通性测试 Mock 约定：`apiKey` 中包含 `invalid` 时返回 `ok=false` 与错误原因，否则返回 `ok=true`。
 - `POST /auth/wechat/login` 按契约固定返回 `50301`（小程序暂缓）。
 - 后端对应模块上线后：删除对应处理器，并把 `VITE_USE_MOCK` 置为 `false` 联调。
@@ -168,9 +179,46 @@ web/
 - 校验（`POST /workflows/{id}/validate`）：对当前画布（未保存内容也可校验）；结果面板列出 `code / message / 节点或边 / 全局`，点击错误可选中并居中定位节点（或边的两端节点）；错误节点在画布上红色描边并显示警示图标；保存响应中的 `validation` 与 `40002` 的 `data.errors` 同样映射到画布。
 - 纯函数与单元测试：`definition/defaults.ts`（默认定义/默认配置/ID 生成）、`convert.ts`、`validation.ts`、`connection.ts` 均有 Vitest 测试（共 40+ 用例，含往返转换、未知字段保留、多 end、条件分支边、位置缺省、错误映射与连线规则）。
 
+## 节点配置、调试运行与运行记录（P3）
+
+### 节点配置面板
+
+- 通用：名称（≤50）、节点超时 `timeoutMs`（1000～300000，留空使用类型默认值）、重试 `retry`（仅 llm / http / knowledge：开关启用后配置 `maxAttempts` 1～3、`backoffMs` 100～5000；其余类型提示不支持）。
+- start：`inputs` 增删（1～20）：`name`（`^[a-zA-Z_][a-zA-Z0-9_]{0,31}$`、唯一、不能是 `run`）、`type`（5 种）、`required`、`default`（按类型渲染控件；`required=true` 时禁用并清除；object / array 用 JSON 文本并校验）、`description`（≤200）。
+- end：`outputs`（1～20）：`name` + `value` 模板（带变量选择器与语法提示）。
+- llm：`modelConfigId`（`GET /model-configs?kind=chat` 下拉，空列表提示先到模型配置页添加）、`systemPrompt`、`userPrompt`（模板 + 变量选择器）、`temperature`（0～2，默认 0.7）、`maxTokens`（1～8192，默认 1024）。
+- condition：递归条件树编辑器——根 group（and/or），可添加/删除叶子（≤20）与嵌套 group（深度 ≤3，超出禁用添加），叶子 `left`/`right` 为模板输入（变量选择器），运算符 14 种（`is_empty` / `is_not_empty` 隐藏右值），必填提示。
+- http：`method`、`url`（模板，校验 `http://` / `https://` 前缀）、`headers` / `query` 键值列表（各 ≤20；key 静态且 headers 禁止 Host / Content-Length，value 为模板）、`bodyType` 联动 body（none / json：JSON 文本域并校验合法 JSON / text：模板 / form：键值列表）、`failOnHttpError` 开关。
+- knowledge：`knowledgeBaseId`（`GET /knowledge-bases` 下拉，空列表提示先创建知识库）、`query`（模板）、`topK`（1～10，默认 4）、`scoreThreshold`（0～1，默认 0）。
+- 表单只做即时提示；最终合法性以服务端校验/保存结果为准，校验错误仍映射到画布与错误面板。
+
+### 变量引用选择器与模板
+
+- `definition/variables.ts`：按当前节点计算祖先节点（沿入边反向可达，由近到远）与保留根 `run`（`run.id` / `run.mode` / `run.triggerSource`）；输出字段按类型：start 为 `inputs[].name`、llm `text`、condition `result`、http `statusCode/headers/body/truncated`、knowledge `chunks/context`，end 无输出。
+- **end 节点按支配（dominance）规则过滤**（`definition/dominance.ts`，docs/workflow-engine.md 7.2 修订）：候选 = 支配该 end 的祖先节点。分支各自的 end 可引用本分支内节点；两个分支汇入同一 end 时只保留分支前的节点。
+- `TemplateField`：选择变量后按光标位置插入 `{{ 节点ID.字段 }}`（整串引用与插值都支持）；`definition/template.ts` 实时提示模板语法问题（未闭合的 `{{`、非法路径），不阻断输入。
+
+### 调试运行
+
+- 工具栏「调试」打开底部调试面板：按 start.inputs 生成运行输入表单（`RunInputForm` + `useRunInputForm`，与已发布页共用）；开始调试前自动保存草稿（冲突/保存失败则阻断），提交 `POST /workflows/{id}/runs { mode: "debug", input }`。
+- `useRunStream`：`fetch` + `ReadableStream` 消费 `GET /runs/{id}/events`（`Authorization` 头）；解析 `id:` / `event:` / `data:` 与 `: ping` 心跳；处理 `run.snapshot`、`run.started`、`node.started`、`node.finished`、`run.log`、`run.finished`；断线重连一次（重新以 snapshot 校准），不可用或两次失败后降级为 1 秒轮询 `GET /runs/{id}`；运行终态/切换运行/离开页面/关闭面板时 `AbortController.abort()`。
+- 画布节点显示实时状态徽标（运行中 / 成功 / 失败 / 已跳过 / 已取消）；调试面板展示节点状态列表、选中节点的 input / output / errorCode / errorMessage / attempt / durationMs、相关日志（`GET /runs/{id}/logs?afterId=&limit=` 增量补齐）、运行输出与错误；支持取消运行（`POST /runs/{id}/cancel`）、重新填写/重新运行。
+- `40002`（草稿校验未通过）把 `data.errors` 映射到画布并切到校验结果面板；`42901`（并发/每日上限）按信封 message 提示。
+
+### 运行记录与已发布页
+
+- `/runs`：按工作流（我的工作流下拉）、状态、范围（全部可见 / 我触发的）筛选，条件写入 URL；分页；展示 runId、workflowName、运行模式、触发来源、状态（失败附带 errorCode）、创建时间、耗时。
+- `/runs/:id`：实时/历史详情——状态、模式、来源、版本、触发用户、时间与耗时、错误；运行输入/输出；节点时间线（按契约顺序）与选中节点详情；日志增量加载；运行中显示连接方式并支持取消。非所有者且非触发者访问返回 `40401`。
+- `/published`：已发布工作流列表（关键字、分页、作者/版本/发布时间/输入数）。
+- `/published/:id`：按 `inputs` 生成参数表单 → `POST /workflows/{id}/runs { mode: "published", input }` → `RunLivePanel`（复用 `useRunStream`）实时展示节点进度（含 skipped）、取消、最终输出/错误与日志，可跳转运行详情；非所有者只能看到自己触发的运行。
+
+### 单元测试（Vitest）
+
+- 新增：`definition/{dominance,variables,template,runInput,condition}.test.ts`、`api/sse.test.ts`；更新 `mocks/workflow-validator.test.ts`（支配规则：分支 end 引用本分支节点合法；两分支汇入同一 end 引用分支内节点报 `NON_ANCESTOR_REF`）。当前共 11 个测试文件 79 个用例。
+
 ## 变更约定
 
 - 接口契约以 `docs/api/openapi.yaml` 为准；发现缺字段/有误先通知总体 Agent 改 `docs/`，再同步 `src/api/types.ts`。
-- 工作流定义的节点类型、handle、配置字段、校验错误码只在 `src/features/workflow/definition/` 维护，与 `docs/workflow-engine.md` 一致，不得自造节点类型。
+- 工作流定义的节点类型、handle、配置字段、校验错误码只在 `src/features/workflow/definition/` 维护，与 `docs/workflow-engine.md` 一致，不得自造节点类型；end 节点引用候选与 Mock 校验均按**支配（dominance）**规则计算（见 `definition/dominance.ts`）。
 - 不引入额外状态管理大库与其他 UI 框架（Zustand 仅用于登录态等必要场景，组件库只用 shadcn/ui）。
 - API Key 等密钥只在模型配置表单中提交给后端，不写入 localStorage、不打印日志。

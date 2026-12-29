@@ -201,6 +201,7 @@ function handleCreateWorkflow() {
       description,
       status: 'draft',
       publishedVersion: null,
+      publishedAt: null,
       draftRevision: 1,
       draftDefinition: definition,
       draftUpdatedAt: now,
@@ -273,6 +274,7 @@ function handleDeleteWorkflow() {
     workflow.deleted = true
     workflow.status = 'draft'
     workflow.publishedVersion = null
+    workflow.publishedAt = null
     workflow.updatedAt = new Date().toISOString()
     writeMockDb(db)
     return ok<null>(null)
@@ -433,6 +435,7 @@ function handlePublishWorkflow() {
     db.workflowVersions.push(versionRecord)
     workflow.status = 'published'
     workflow.publishedVersion = nextVersion
+    workflow.publishedAt = now
     workflow.updatedAt = now
     writeMockDb(db)
 
@@ -460,6 +463,7 @@ function handleOfflineWorkflow() {
 
     workflow.status = 'draft'
     workflow.publishedVersion = null
+    workflow.publishedAt = null
     workflow.updatedAt = new Date().toISOString()
     writeMockDb(db)
     return ok<WorkflowDetail>(toWorkflowDetail(workflow))
@@ -530,6 +534,7 @@ function handleDuplicateWorkflow() {
       description: source.description,
       status: 'draft',
       publishedVersion: null,
+      publishedAt: null,
       draftRevision: 1,
       draftDefinition: cloneJson(source.draftDefinition),
       draftUpdatedAt: now,

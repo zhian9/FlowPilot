@@ -23,6 +23,7 @@ import {
 } from '@/api/types'
 
 import { readMockDb, writeMockDb, type MockDb, type MockModelConfigRecord, type MockUserRecord } from './db'
+import { runHandlers } from './runHandlers'
 import { workflowHandlers } from './workflowHandlers'
 import {
   fail,
@@ -599,4 +600,7 @@ export const handlers = [
 
   // 工作流
   ...workflowHandlers,
+
+  // 运行、已发布工作流、知识库列表
+  ...runHandlers,
 ]

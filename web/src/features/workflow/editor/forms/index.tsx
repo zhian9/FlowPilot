@@ -1,0 +1,39 @@
+import type { VariableGroup, WorkflowGraphNode } from '../../definition'
+
+import { ConditionConfigForm } from './ConditionConfigForm'
+import { EndConfigForm } from './EndConfigForm'
+import { HttpConfigForm } from './HttpConfigForm'
+import { KnowledgeConfigForm } from './KnowledgeConfigForm'
+import { LlmConfigForm } from './LlmConfigForm'
+import { StartConfigForm } from './StartConfigForm'
+
+interface NodeTypeFormProps {
+  node: WorkflowGraphNode
+  variables: VariableGroup[]
+}
+
+/** 按节点类型渲染对应配置表单（workflow-engine.md 第 4 节）。 */
+export function NodeTypeForm({ node, variables }: NodeTypeFormProps) {
+  const { kind, config } = node.data
+  const key = node.id
+  switch (kind) {
+    case 'start':
+      return <StartConfigForm key={key} nodeId={node.id} config={config} />
+    case 'end':
+      return <EndConfigForm key={key} nodeId={node.id} config={config} variables={variables} />
+    case 'llm':
+      return <LlmConfigForm key={key} nodeId={node.id} config={config} variables={variables} />
+    case 'condition':
+      return <ConditionConfigForm key={key} nodeId={node.id} config={config} variables={variables} />
+    case 'http':
+      return <HttpConfigForm key={key} nodeId={node.id} config={config} variables={variables} />
+    case 'knowledge':
+      return <KnowledgeConfigForm key={key} nodeId={node.id} config={config} variables={variables} />
+    case 'unknown':
+      return (
+        <p className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+          该节点类型不在第一版支持范围内，无法在界面中配置；请移除或更换节点。
+        </p>
+      )
+  }
+}

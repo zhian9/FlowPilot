@@ -7,7 +7,7 @@ export default function App() {
   return (
     <>
       <RouterProvider router={router} />
-      <Toaster richColors position="top-right" closeButton />
+      <Toaster richColors position="bottom-right" closeButton />
     </>
   )
 }

@@ -56,6 +56,8 @@ export interface MockWorkflowRecord {
   description: string
   status: WorkflowStatus
   publishedVersion: number | null
+  /** 最近一次发布时间；未发布/已下线为 null */
+  publishedAt: string | null
   draftRevision: number
   draftDefinition: WorkflowDefinitionJson
   draftUpdatedAt: string
@@ -76,18 +78,92 @@ export interface MockWorkflowVersionRecord {
   createdAt: string
 }
 
+export interface MockNodeRunRecord {
+  id: number
+  nodeId: string
+  nodeType: string
+  nodeName: string
+  status: 'pending' | 'running' | 'succeeded' | 'failed' | 'skipped' | 'canceled'
+  attempt: number
+  input: unknown
+  output: unknown
+  outputTruncated: boolean
+  errorCode: string | null
+  errorMessage: string | null
+  startedAt: string | null
+  finishedAt: string | null
+  durationMs: number | null
+}
+
+export type MockRunStepKind = 'run.started' | 'node.started' | 'node.finished' | 'node.skipped' | 'run.finished'
+
+export interface MockRunStep {
+  /** 相对 planStartedAt 的毫秒偏移 */
+  at: number
+  kind: MockRunStepKind
+  nodeId?: string
+  status?: 'succeeded' | 'failed' | 'skipped' | 'canceled'
+  input?: unknown
+  output?: unknown
+  errorCode?: string | null
+  errorMessage?: string | null
+  durationMs?: number
+}
+
+export interface MockRunRecord {
+  id: number
+  workflowId: number
+  workflowName: string
+  workflowOwnerId: number
+  triggeredBy: number
+  runMode: 'debug' | 'published'
+  triggerSource: 'web_debug' | 'web_published' | 'miniprogram'
+  workflowVersionId: number | null
+  status: 'pending' | 'running' | 'succeeded' | 'failed' | 'canceled' | 'timed_out'
+  errorCode: string | null
+  errorMessage: string | null
+  cancelRequested: boolean
+  createdAt: string
+  startedAt: string | null
+  finishedAt: string | null
+  durationMs: number | null
+  input: Record<string, unknown>
+  output: Record<string, unknown> | null
+  nodeRuns: MockNodeRunRecord[]
+  plan: MockRunStep[]
+  planStartedAt: number
+  nextStepIndex: number
+  eventSeq: number
+}
+
+export interface MockRunLogRecord {
+  id: number
+  runId: number
+  nodeRunId: number | null
+  nodeId: string
+  level: 'debug' | 'info' | 'warn' | 'error'
+  message: string
+  fields: Record<string, unknown> | null
+  createdAt: string
+}
+
 export interface MockDb {
   nextId: {
     user: number
     modelConfig: number
     workflow: number
     workflowVersion: number
+    run: number
+    nodeRun: number
+    runLog: number
   }
   users: MockUserRecord[]
   refreshTokens: MockRefreshTokenRecord[]
   modelConfigs: MockModelConfigRecord[]
   workflows: MockWorkflowRecord[]
   workflowVersions: MockWorkflowVersionRecord[]
+  runs: MockRunRecord[]
+  runLogs: MockRunLogRecord[]
 }
 
 const STORAGE_KEY = 'flowpilot.mock.db.v1'
@@ -97,7 +173,7 @@ let memoryFallback: MockDb | null = null
 function createSeedDb(): MockDb {
   const now = new Date().toISOString()
   return {
-    nextId: { user: 2, modelConfig: 1, workflow: 1, workflowVersion: 1 },
+    nextId: { user: 2, modelConfig: 1, workflow: 1, workflowVersion: 1, run: 1, nodeRun: 1, runLog: 1 },
     users: [
       {
         id: 1,
@@ -114,6 +190,8 @@ function createSeedDb(): MockDb {
     modelConfigs: [],
     workflows: [],
     workflowVersions: [],
+    runs: [],
+    runLogs: [],
   }
 }
 
@@ -133,9 +211,25 @@ function isMockDb(value: unknown): value is MockDb {
 function hydrateDb(db: MockDb): MockDb {
   db.workflows = Array.isArray(db.workflows) ? db.workflows : []
   db.workflowVersions = Array.isArray(db.workflowVersions) ? db.workflowVersions : []
+  db.runs = Array.isArray(db.runs) ? db.runs : []
+  db.runLogs = Array.isArray(db.runLogs) ? db.runLogs : []
   db.nextId.workflow = typeof db.nextId.workflow === 'number' ? db.nextId.workflow : 1
   db.nextId.workflowVersion =
     typeof db.nextId.workflowVersion === 'number' ? db.nextId.workflowVersion : 1
+  db.nextId.run = typeof db.nextId.run === 'number' ? db.nextId.run : 1
+  db.nextId.nodeRun = typeof db.nextId.nodeRun === 'number' ? db.nextId.nodeRun : 1
+  db.nextId.runLog = typeof db.nextId.runLog === 'number' ? db.nextId.runLog : 1
+  for (const workflow of db.workflows) {
+    if (workflow.publishedAt === undefined) {
+      workflow.publishedAt = workflow.status === 'published' ? workflow.updatedAt : null
+    }
+  }
+  for (const run of db.runs) {
+    if (!Array.isArray(run.plan)) run.plan = []
+    if (!Array.isArray(run.nodeRuns)) run.nodeRuns = []
+    if (typeof run.nextStepIndex !== 'number') run.nextStepIndex = 0
+    if (typeof run.eventSeq !== 'number') run.eventSeq = 0
+  }
   return db
 }
 

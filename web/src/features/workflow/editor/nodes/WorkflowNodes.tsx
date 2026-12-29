@@ -15,6 +15,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 
+import { NodeRunStatusBadge } from '@/features/execution/status'
 import { cn } from '@/lib/utils'
 
 import {
@@ -120,6 +121,8 @@ interface WorkflowNodeCardProps {
 
 function WorkflowNodeCard({ id, kind, name, config, originalType, selected }: WorkflowNodeCardProps) {
   const errors = useEditorStore((state) => state.validation.nodeErrors[id]) ?? []
+  const debugRun = useEditorStore((state) => state.debugRun)
+  const debugNodeRun = debugRun?.nodeRuns.find((item) => item.nodeId === id) ?? null
   const hasError = errors.length > 0
   const meta = kind === 'unknown' ? null : NODE_TYPE_META[kind]
   const visual = NODE_VISUAL_META[kind]
@@ -169,7 +172,17 @@ function WorkflowNodeCard({ id, kind, name, config, originalType, selected }: Wo
         {hasError ? <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-destructive" /> : null}
       </div>
 
-      <p className="truncate px-3 pb-2.5 pt-1 text-xs text-muted-foreground">{summary}</p>
+      <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-1">
+        <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{summary}</p>
+        {debugNodeRun && debugNodeRun.status !== 'pending' ? (
+          <span className="shrink-0" data-testid={`node-status-${id}`} data-status={debugNodeRun.status}>
+            <NodeRunStatusBadge
+              status={debugNodeRun.status}
+              className="!px-1.5 !py-0 !text-[10px] !leading-4"
+            />
+          </span>
+        ) : null}
+      </div>
 
       {kind === 'condition' ? (
         <>

@@ -1,0 +1,920 @@
+/**
+ * MSW Mock 运行模拟器：
+ * 在真实执行引擎就绪前，根据工作流定义生成一个确定性的"执行计划"（步骤 + 时间偏移），
+ * 每次读取运行状态时按经过时间推进计划（advanceRun），产出节点状态、输入输出、日志与 SSE 事件。
+ *
+ * 说明：
+ * - 仅覆盖常见节点的简化语义（顺序执行就绪节点、条件分支跳过、失败快速终止、多 end 取字典序最小者）；
+ * - 模板求值与条件求值是精简实现，仅用于 Mock 演示；
+ * - 真实执行语义以后端 engine 为准。
+ */
+import type {
+  NodeRun,
+  NodeRunStatus,
+  RunDetail,
+  RunFinishedEvent,
+  RunLog,
+  RunSummary,
+  SseEventName,
+  WorkflowDefinitionJson,
+} from '@/api/types'
+
+import type { MockDb, MockNodeRunRecord, MockRunLogRecord, MockRunRecord, MockRunStep } from './db'
+import type { MockRunEvent } from './runEvents'
+import { publishRunEvents } from './runEvents'
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function cloneJson<T>(value: T): T {
+  return structuredClone(value)
+}
+
+export function isTerminalRunStatus(status: string): boolean {
+  return status === 'succeeded' || status === 'failed' || status === 'canceled' || status === 'timed_out'
+}
+
+// ---------------------------------------------------------------------------
+// 模板 / 条件求值（精简版）
+// ---------------------------------------------------------------------------
+
+function stringifyValue(value: unknown): string {
+  if (value === null || value === undefined) return ''
+  if (typeof value === 'string') return value
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  try {
+    return JSON.stringify(value) ?? ''
+  } catch {
+    return String(value)
+  }
+}
+
+function resolvePath(scope: Record<string, unknown>, rawPath: string): unknown {
+  const tokens = rawPath.match(/[A-Za-z_][A-Za-z0-9_]*|\[\d+\]/g)
+  if (!tokens || tokens.length === 0) return undefined
+  let current: unknown = scope
+  for (const token of tokens) {
+    if (token.startsWith('[')) {
+      if (!Array.isArray(current)) return undefined
+      current = current[Number(token.slice(1, -1))]
+    } else {
+      if (!isRecord(current)) return undefined
+      current = current[token]
+    }
+    if (current === undefined) return undefined
+  }
+  return current
+}
+
+const FULL_REF_PATTERN = /^\s*\{\{\s*([^{}]+?)\s*\}\}\s*$/
+const EMBEDDED_REF_PATTERN = /\{\{\s*([^{}]+?)\s*\}\}/g
+
+export function evalTemplate(value: unknown, scope: Record<string, unknown>): unknown {
+  if (typeof value !== 'string') return value
+  const full = FULL_REF_PATTERN.exec(value)
+  if (full) return resolvePath(scope, (full[1] ?? '').trim())
+  return value.replace(EMBEDDED_REF_PATTERN, (_match, rawPath: string) =>
+    stringifyValue(resolvePath(scope, rawPath.trim())),
+  )
+}
+
+function toNumber(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value)
+    if (Number.isFinite(parsed)) return parsed
+  }
+  return null
+}
+
+function looseEqual(left: unknown, right: unknown): boolean {
+  if (typeof left === 'number' && typeof right === 'number') return left === right
+  if (typeof left === 'boolean' && typeof right === 'boolean') return left === right
+  if (typeof left === 'string' && typeof right === 'string') return left === right
+  if (typeof left === 'number' && typeof right === 'string') return toNumber(right) === left
+  if (typeof left === 'string' && typeof right === 'number') return toNumber(left) === right
+  if (typeof left === 'object' && left !== null && typeof right === 'object' && right !== null) {
+    try {
+      return JSON.stringify(left) === JSON.stringify(right)
+    } catch {
+      return false
+    }
+  }
+  return false
+}
+
+function isEmptyValue(value: unknown): boolean {
+  if (value === null || value === undefined || value === '') return true
+  if (Array.isArray(value)) return value.length === 0
+  if (isRecord(value)) return Object.keys(value).length === 0
+  return false
+}
+
+function evalCondition(expression: unknown, scope: Record<string, unknown>): boolean {
+  if (!isRecord(expression)) return false
+  if (expression.type === 'group') {
+    const children = Array.isArray(expression.conditions) ? expression.conditions : []
+    if (children.length === 0) return false
+    const results = children.map((child) => evalCondition(child, scope))
+    return expression.logic === 'or' ? results.some(Boolean) : results.every(Boolean)
+  }
+  if (expression.type !== 'condition') return false
+
+  const left = evalTemplate(typeof expression.left === 'string' ? expression.left : '', scope)
+  const operator = typeof expression.operator === 'string' ? expression.operator : ''
+  const right = typeof expression.right === 'string' ? evalTemplate(expression.right, scope) : undefined
+
+  switch (operator) {
+    case 'eq':
+      return looseEqual(left, right)
+    case 'neq':
+      return !looseEqual(left, right)
+    case 'gt': {
+      const a = toNumber(left)
+      const b = toNumber(right)
+      return a !== null && b !== null && a > b
+    }
+    case 'gte': {
+      const a = toNumber(left)
+      const b = toNumber(right)
+      return a !== null && b !== null && a >= b
+    }
+    case 'lt': {
+      const a = toNumber(left)
+      const b = toNumber(right)
+      return a !== null && b !== null && a < b
+    }
+    case 'lte': {
+      const a = toNumber(left)
+      const b = toNumber(right)
+      return a !== null && b !== null && a <= b
+    }
+    case 'contains':
+      if (typeof left === 'string') return left.includes(stringifyValue(right))
+      if (Array.isArray(left)) return left.some((item) => looseEqual(item, right))
+      return false
+    case 'not_contains':
+      if (typeof left === 'string') return !left.includes(stringifyValue(right))
+      if (Array.isArray(left)) return !left.some((item) => looseEqual(item, right))
+      return true
+    case 'starts_with':
+      return typeof left === 'string' && typeof right === 'string' && left.startsWith(right)
+    case 'ends_with':
+      return typeof left === 'string' && typeof right === 'string' && left.endsWith(right)
+    case 'in':
+      return Array.isArray(right) && right.some((item) => looseEqual(left, item))
+    case 'not_in':
+      return !(Array.isArray(right) && right.some((item) => looseEqual(left, item)))
+    case 'is_empty':
+      return isEmptyValue(left)
+    case 'is_not_empty':
+      return !isEmptyValue(left)
+    default:
+      return false
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 节点模拟执行
+// ---------------------------------------------------------------------------
+
+interface SimNode {
+  id: string
+  type: string
+  name: string
+  config: Record<string, unknown>
+}
+
+interface SimEdge {
+  source: string
+  sourceHandle: string
+  target: string
+}
+
+interface NodeOutcome {
+  ok: boolean
+  input: unknown
+  output: unknown
+  errorCode?: string
+  errorMessage?: string
+}
+
+function evalKeyValues(raw: unknown, scope: Record<string, unknown>): { key: string; value: string | null }[] {
+  if (!Array.isArray(raw)) return []
+  const result: { key: string; value: string | null }[] = []
+  for (const item of raw) {
+    if (!isRecord(item) || typeof item.key !== 'string') continue
+    const evaluated = evalTemplate(typeof item.value === 'string' ? item.value : '', scope)
+    result.push({ key: item.key, value: evaluated === null || evaluated === undefined ? null : stringifyValue(evaluated) })
+  }
+  return result
+}
+
+function executeSimNode(
+  node: SimNode,
+  context: {
+    scope: Record<string, unknown>
+    startValidatedInput: Record<string, unknown>
+    chatModelIds: ReadonlySet<number>
+  },
+): NodeOutcome {
+  const { config, scope } = { config: node.config, scope: context.scope }
+
+  switch (node.type) {
+    case 'start': {
+      const output = cloneJson(context.startValidatedInput)
+      return { ok: true, input: output, output }
+    }
+    case 'end': {
+      const outputs: Record<string, unknown> = {}
+      if (Array.isArray(config.outputs)) {
+        for (const item of config.outputs) {
+          if (!isRecord(item) || typeof item.name !== 'string') continue
+          outputs[item.name] = typeof item.value === 'string' ? evalTemplate(item.value, scope) : undefined
+        }
+      }
+      return { ok: true, input: outputs, output: outputs }
+    }
+    case 'llm': {
+      const modelConfigId = typeof config.modelConfigId === 'number' ? config.modelConfigId : 0
+      const systemPrompt = stringifyValue(evalTemplate(config.systemPrompt ?? '', scope))
+      const userPrompt = stringifyValue(evalTemplate(config.userPrompt ?? '', scope))
+      const input = {
+        modelConfigId,
+        systemPrompt,
+        userPrompt,
+        temperature: typeof config.temperature === 'number' ? config.temperature : 0.7,
+        maxTokens: typeof config.maxTokens === 'number' ? config.maxTokens : 1024,
+      }
+      if (!context.chatModelIds.has(modelConfigId)) {
+        return {
+          ok: false,
+          input,
+          output: null,
+          errorCode: 'MODEL_CONFIG_NOT_FOUND',
+          errorMessage: `模型配置不存在或不可用：${modelConfigId}`,
+        }
+      }
+      const preview = userPrompt.length > 120 ? `${userPrompt.slice(0, 120)}…` : userPrompt
+      return { ok: true, input, output: { text: `[Mock LLM 输出] ${preview}` } }
+    }
+    case 'condition': {
+      const result = evalCondition(config.expression, scope)
+      return { ok: true, input: { expression: cloneJson(config.expression ?? null) }, output: { result } }
+    }
+    case 'http': {
+      const method = typeof config.method === 'string' ? config.method : 'GET'
+      const url = stringifyValue(evalTemplate(typeof config.url === 'string' ? config.url : '', scope))
+      const input = {
+        method,
+        url,
+        headers: evalKeyValues(config.headers, scope),
+        query: evalKeyValues(config.query, scope).filter((item) => item.value !== null),
+        body: config.bodyType === 'json' ? cloneJson(config.body ?? null) : config.body ?? null,
+      }
+      if (url.toLowerCase().includes('mock-fail')) {
+        return {
+          ok: false,
+          input,
+          output: null,
+          errorCode: 'HTTP_REQUEST_FAILED',
+          errorMessage: 'Mock HTTP 请求失败（URL 包含 mock-fail）',
+        }
+      }
+      return {
+        ok: true,
+        input,
+        output: {
+          statusCode: 200,
+          headers: { 'content-type': 'application/json' },
+          body: { ok: true, message: 'Mock HTTP 响应', url },
+          truncated: false,
+        },
+      }
+    }
+    case 'knowledge': {
+      const query = stringifyValue(evalTemplate(typeof config.query === 'string' ? config.query : '', scope))
+      const input = {
+        knowledgeBaseId: typeof config.knowledgeBaseId === 'number' ? config.knowledgeBaseId : 0,
+        query,
+        topK: typeof config.topK === 'number' ? config.topK : 4,
+        scoreThreshold: typeof config.scoreThreshold === 'number' ? config.scoreThreshold : 0,
+      }
+      return { ok: true, input, output: { chunks: [], context: '' } }
+    }
+    default:
+      return { ok: true, input: null, output: {} }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 计划生成
+// ---------------------------------------------------------------------------
+
+interface SimEvent {
+  kind: 'exec' | 'skipped'
+  nodeId: string
+  ok?: boolean
+  input?: unknown
+  output?: unknown
+  errorCode?: string | null
+  errorMessage?: string | null
+}
+
+export interface BuildRunPlanArgs {
+  definition: WorkflowDefinitionJson
+  runId: number
+  runMode: 'debug' | 'published'
+  triggerSource: string
+  rawInput: Record<string, unknown>
+  validatedInput: Record<string, unknown>
+  chatModelIds: ReadonlySet<number>
+  allocateNodeRunId: () => number
+}
+
+export interface BuildRunPlanResult {
+  nodeRuns: MockNodeRunRecord[]
+  plan: MockRunStep[]
+  finalStatus: 'succeeded' | 'failed'
+  finalOutput: Record<string, unknown> | null
+  finalErrorCode: string | null
+  finalErrorMessage: string | null
+}
+
+export function buildRunPlan(args: BuildRunPlanArgs): BuildRunPlanResult {
+  const rawNodes = Array.isArray(args.definition.nodes) ? args.definition.nodes : []
+  const rawEdges = Array.isArray(args.definition.edges) ? args.definition.edges : []
+
+  const nodes: SimNode[] = []
+  for (const item of rawNodes) {
+    if (!isRecord(item) || typeof item.id !== 'string' || typeof item.type !== 'string') continue
+    nodes.push({
+      id: item.id,
+      type: item.type,
+      name: typeof item.name === 'string' && item.name.trim() ? item.name : item.type,
+      config: isRecord(item.config) ? item.config : {},
+    })
+  }
+  const nodeById = new Map(nodes.map((node) => [node.id, node]))
+
+  const edges: SimEdge[] = []
+  for (const item of rawEdges) {
+    if (!isRecord(item) || typeof item.source !== 'string' || typeof item.target !== 'string') continue
+    if (!nodeById.has(item.source) || !nodeById.has(item.target)) continue
+    edges.push({
+      source: item.source,
+      sourceHandle: typeof item.sourceHandle === 'string' ? item.sourceHandle : 'out',
+      target: item.target,
+    })
+  }
+
+  const statusMap = new Map<string, NodeRunStatus>(nodes.map((node) => [node.id, 'pending']))
+  const outputs = new Map<string, unknown>()
+  const events: SimEvent[] = []
+  const runCtx = { id: args.runId, mode: args.runMode, triggerSource: args.triggerSource }
+  const buildScope = (): Record<string, unknown> => {
+    const scope: Record<string, unknown> = { run: runCtx }
+    for (const [key, value] of outputs) scope[key] = value
+    return scope
+  }
+
+  let failure: { nodeId: string; code: string; message: string } | null = null
+  let progressed = true
+  while (progressed && !failure) {
+    progressed = false
+    for (const node of nodes) {
+      if (statusMap.get(node.id) !== 'pending') continue
+
+      if (node.type === 'start') {
+        statusMap.set(node.id, 'succeeded')
+        outputs.set(node.id, cloneJson(args.validatedInput))
+        events.push({
+          kind: 'exec',
+          nodeId: node.id,
+          ok: true,
+          input: cloneJson(args.rawInput),
+          output: cloneJson(args.validatedInput),
+        })
+        progressed = true
+        continue
+      }
+
+      const incoming = edges.filter((edge) => edge.target === node.id)
+      if (incoming.length === 0) {
+        statusMap.set(node.id, 'skipped')
+        events.push({ kind: 'skipped', nodeId: node.id })
+        progressed = true
+        continue
+      }
+
+      const allResolved = incoming.every((edge) => {
+        const sourceStatus = statusMap.get(edge.source)
+        return sourceStatus === 'succeeded' || sourceStatus === 'skipped'
+      })
+      if (!allResolved) continue
+
+      const fired = incoming.map((edge) => {
+        if (statusMap.get(edge.source) !== 'succeeded') return false
+        const source = nodeById.get(edge.source)
+        if (source?.type === 'condition') {
+          const out = outputs.get(source.id)
+          const result = isRecord(out) ? out.result === true : false
+          return edge.sourceHandle === (result ? 'true' : 'false')
+        }
+        return true
+      })
+
+      const ready = node.type === 'end' ? fired.some(Boolean) : fired.every(Boolean)
+      if (!ready) {
+        statusMap.set(node.id, 'skipped')
+        events.push({ kind: 'skipped', nodeId: node.id })
+        progressed = true
+        continue
+      }
+
+      const outcome = executeSimNode(node, {
+        scope: buildScope(),
+        startValidatedInput: args.validatedInput,
+        chatModelIds: args.chatModelIds,
+      })
+      if (outcome.ok) {
+        statusMap.set(node.id, 'succeeded')
+        outputs.set(node.id, outcome.output)
+        events.push({
+          kind: 'exec',
+          nodeId: node.id,
+          ok: true,
+          input: outcome.input,
+          output: outcome.output,
+        })
+      } else {
+        statusMap.set(node.id, 'failed')
+        events.push({
+          kind: 'exec',
+          nodeId: node.id,
+          ok: false,
+          input: outcome.input,
+          output: null,
+          errorCode: outcome.errorCode ?? 'NODE_EXECUTION_FAILED',
+          errorMessage: outcome.errorMessage ?? '节点执行失败',
+        })
+        failure = {
+          nodeId: node.id,
+          code: outcome.errorCode ?? 'NODE_EXECUTION_FAILED',
+          message: outcome.errorMessage ?? '节点执行失败',
+        }
+        progressed = true
+        break
+      }
+      progressed = true
+    }
+  }
+
+  // 构建时间偏移计划
+  let cursor = 150
+  const plan: MockRunStep[] = [{ at: cursor, kind: 'run.started' }]
+  events.forEach((event, index) => {
+    if (event.kind === 'skipped') {
+      cursor += 160
+      plan.push({ at: cursor, kind: 'node.skipped', nodeId: event.nodeId, status: 'skipped', durationMs: 0 })
+      return
+    }
+    cursor += 180
+    plan.push({ at: cursor, kind: 'node.started', nodeId: event.nodeId })
+    const durationMs = 320 + ((index * 97) % 380)
+    cursor += durationMs
+    plan.push({
+      at: cursor,
+      kind: 'node.finished',
+      nodeId: event.nodeId,
+      status: event.ok ? 'succeeded' : 'failed',
+      input: event.input ?? null,
+      output: event.output ?? null,
+      errorCode: event.errorCode ?? null,
+      errorMessage: event.errorMessage ?? null,
+      durationMs,
+    })
+  })
+
+  let finalStatus: 'succeeded' | 'failed' = 'succeeded'
+  let finalOutput: Record<string, unknown> | null = null
+  let finalErrorCode: string | null = null
+  let finalErrorMessage: string | null = null
+
+  if (failure) {
+    finalStatus = 'failed'
+    const failedNode = nodeById.get(failure.nodeId)
+    finalErrorCode = failure.code
+    finalErrorMessage = `节点「${failedNode?.name ?? failure.nodeId}」执行失败：${failure.message}`
+  } else {
+    const succeededEnds = nodes
+      .filter((node) => node.type === 'end' && statusMap.get(node.id) === 'succeeded')
+      .map((node) => node.id)
+      .sort()
+    const firstEnd = succeededEnds[0]
+    if (firstEnd) {
+      const out = outputs.get(firstEnd)
+      finalOutput = isRecord(out) ? (cloneJson(out) as Record<string, unknown>) : null
+    } else {
+      finalStatus = 'failed'
+      finalErrorCode = 'NO_EXECUTABLE_END'
+      finalErrorMessage = '没有任何结束节点成功执行'
+    }
+  }
+
+  cursor += 180
+  plan.push({
+    at: cursor,
+    kind: 'run.finished',
+    status: finalStatus,
+    output: finalOutput,
+    errorCode: finalErrorCode,
+    errorMessage: finalErrorMessage,
+    durationMs: cursor,
+  })
+
+  const nodeRuns: MockNodeRunRecord[] = nodes.map((node) => ({
+    id: args.allocateNodeRunId(),
+    nodeId: node.id,
+    nodeType: node.type,
+    nodeName: node.name,
+    status: 'pending',
+    attempt: 0,
+    input: null,
+    output: null,
+    outputTruncated: false,
+    errorCode: null,
+    errorMessage: null,
+    startedAt: null,
+    finishedAt: null,
+    durationMs: null,
+  }))
+
+  return { nodeRuns, plan, finalStatus, finalOutput, finalErrorCode, finalErrorMessage }
+}
+
+// ---------------------------------------------------------------------------
+// 推进计划 / 事件
+// ---------------------------------------------------------------------------
+
+export function nextRunEvent(run: MockRunRecord, event: SseEventName, data: unknown): MockRunEvent {
+  run.eventSeq += 1
+  return { id: run.eventSeq, event, data }
+}
+
+export function runFinishedEventData(run: MockRunRecord): RunFinishedEvent {
+  return {
+    runId: run.id,
+    status: run.status,
+    errorCode: run.errorCode,
+    errorMessage: run.errorMessage,
+    durationMs: run.durationMs ?? 0,
+    finishedAt: run.finishedAt ?? new Date().toISOString(),
+    output: run.output,
+  }
+}
+
+function pushLog(
+  db: MockDb,
+  run: MockRunRecord,
+  entry: Omit<MockRunLogRecord, 'id' | 'runId'>,
+  events: MockRunEvent[],
+): MockRunLogRecord {
+  const log: MockRunLogRecord = { id: db.nextId.runLog, runId: run.id, ...entry }
+  db.nextId.runLog += 1
+  db.runLogs.push(log)
+  events.push({ id: log.id, event: 'run.log', data: { ...log } satisfies RunLog })
+  return log
+}
+
+function applyStep(
+  db: MockDb,
+  run: MockRunRecord,
+  step: MockRunStep,
+  atIso: string,
+): MockRunEvent[] {
+  const events: MockRunEvent[] = []
+  const nodeRun = step.nodeId ? run.nodeRuns.find((item) => item.nodeId === step.nodeId) : undefined
+
+  switch (step.kind) {
+    case 'run.started': {
+      run.status = 'running'
+      run.startedAt = atIso
+      events.push(nextRunEvent(run, 'run.started', { runId: run.id, startedAt: atIso, at: atIso }))
+      pushLog(
+        db,
+        run,
+        { nodeRunId: null, nodeId: '', level: 'info', message: '运行开始', fields: null, createdAt: atIso },
+        events,
+      )
+      break
+    }
+    case 'node.started': {
+      if (!nodeRun) break
+      nodeRun.status = 'running'
+      nodeRun.attempt = 1
+      nodeRun.startedAt = atIso
+      events.push(
+        nextRunEvent(run, 'node.started', {
+          runId: run.id,
+          nodeId: nodeRun.nodeId,
+          nodeType: nodeRun.nodeType,
+          nodeName: nodeRun.nodeName,
+          attempt: 1,
+          at: atIso,
+        }),
+      )
+      pushLog(
+        db,
+        run,
+        {
+          nodeRunId: nodeRun.id,
+          nodeId: nodeRun.nodeId,
+          level: 'info',
+          message: `${nodeRun.nodeName} 开始执行`,
+          fields: { attempt: 1 },
+          createdAt: atIso,
+        },
+        events,
+      )
+      break
+    }
+    case 'node.finished': {
+      if (!nodeRun) break
+      const status = step.status ?? 'succeeded'
+      nodeRun.status = status
+      nodeRun.attempt = 1
+      nodeRun.input = step.input ?? null
+      nodeRun.output = step.output ?? null
+      nodeRun.errorCode = step.errorCode ?? null
+      nodeRun.errorMessage = step.errorMessage ?? null
+      nodeRun.durationMs = step.durationMs ?? 0
+      nodeRun.finishedAt = atIso
+      events.push(
+        nextRunEvent(run, 'node.finished', {
+          runId: run.id,
+          nodeId: nodeRun.nodeId,
+          nodeType: nodeRun.nodeType,
+          nodeName: nodeRun.nodeName,
+          status,
+          attempt: 1,
+          durationMs: nodeRun.durationMs,
+          errorCode: nodeRun.errorCode,
+          errorMessage: nodeRun.errorMessage,
+          at: atIso,
+        }),
+      )
+      pushLog(
+        db,
+        run,
+        {
+          nodeRunId: nodeRun.id,
+          nodeId: nodeRun.nodeId,
+          level: status === 'failed' ? 'error' : 'info',
+          message:
+            status === 'failed'
+              ? `${nodeRun.nodeName} 执行失败：${nodeRun.errorMessage ?? '未知错误'}`
+              : `${nodeRun.nodeName} 执行完成`,
+          fields: { attempt: 1, durationMs: nodeRun.durationMs },
+          createdAt: atIso,
+        },
+        events,
+      )
+      break
+    }
+    case 'node.skipped': {
+      if (!nodeRun) break
+      nodeRun.status = 'skipped'
+      nodeRun.attempt = 0
+      events.push(
+        nextRunEvent(run, 'node.finished', {
+          runId: run.id,
+          nodeId: nodeRun.nodeId,
+          nodeType: nodeRun.nodeType,
+          nodeName: nodeRun.nodeName,
+          status: 'skipped',
+          attempt: 0,
+          durationMs: 0,
+          errorCode: null,
+          errorMessage: null,
+          at: atIso,
+        }),
+      )
+      pushLog(
+        db,
+        run,
+        {
+          nodeRunId: nodeRun.id,
+          nodeId: nodeRun.nodeId,
+          level: 'info',
+          message: `${nodeRun.nodeName} 被跳过（分支未命中）`,
+          fields: null,
+          createdAt: atIso,
+        },
+        events,
+      )
+      break
+    }
+    case 'run.finished': {
+      run.status =
+        step.status === 'failed' ? 'failed' : step.status === 'canceled' ? 'canceled' : 'succeeded'
+      run.output = (step.output as Record<string, unknown> | null | undefined) ?? null
+      run.errorCode = step.errorCode ?? null
+      run.errorMessage = step.errorMessage ?? null
+      run.durationMs = step.durationMs ?? 0
+      run.finishedAt = atIso
+      pushLog(
+        db,
+        run,
+        {
+          nodeRunId: null,
+          nodeId: '',
+          level: run.status === 'failed' ? 'warn' : 'info',
+          message: `运行结束：${run.status}${run.errorCode ? `（${run.errorCode}）` : ''}`,
+          fields: { durationMs: run.durationMs },
+          createdAt: atIso,
+        },
+        events,
+      )
+      events.push(nextRunEvent(run, 'run.finished', runFinishedEventData(run)))
+      break
+    }
+  }
+  return events
+}
+
+/** 按当前时间推进运行计划，返回本次产生的事件（调用方负责持久化与广播）。 */
+export function advanceRun(db: MockDb, run: MockRunRecord): MockRunEvent[] {
+  const events: MockRunEvent[] = []
+  if (isTerminalRunStatus(run.status)) return events
+  const elapsed = Date.now() - run.planStartedAt
+  while (run.nextStepIndex < run.plan.length) {
+    const step = run.plan[run.nextStepIndex]
+    if (!step || step.at > elapsed) break
+    run.nextStepIndex += 1
+    const atIso = new Date(run.planStartedAt + step.at).toISOString()
+    events.push(...applyStep(db, run, step, atIso))
+    if (isTerminalRunStatus(run.status)) break
+  }
+  return events
+}
+
+/** 推进并广播事件（供查询/列表/SSE 处理器复用）。 */
+export function advanceAndPublish(db: MockDb, run: MockRunRecord): MockRunEvent[] {
+  const events = advanceRun(db, run)
+  if (events.length > 0) publishRunEvents(run.id, events)
+  return events
+}
+
+// ---------------------------------------------------------------------------
+// 序列化为 API 结构
+// ---------------------------------------------------------------------------
+
+function compareNodeRuns(a: MockNodeRunRecord, b: MockNodeRunRecord): number {
+  const aStarted = a.startedAt !== null
+  const bStarted = b.startedAt !== null
+  if (aStarted !== bStarted) return aStarted ? -1 : 1
+  if (a.startedAt && b.startedAt && a.startedAt !== b.startedAt) {
+    return a.startedAt < b.startedAt ? -1 : 1
+  }
+  return a.nodeId.localeCompare(b.nodeId)
+}
+
+export function toRunSummary(run: MockRunRecord): RunSummary {
+  return {
+    id: run.id,
+    workflowId: run.workflowId,
+    workflowName: run.workflowName,
+    runMode: run.runMode,
+    triggerSource: run.triggerSource,
+    triggeredBy: run.triggeredBy,
+    status: run.status,
+    errorCode: run.errorCode,
+    errorMessage: run.errorMessage,
+    cancelRequested: run.cancelRequested,
+    startedAt: run.startedAt,
+    finishedAt: run.finishedAt,
+    durationMs: run.durationMs,
+    createdAt: run.createdAt,
+  }
+}
+
+export function toRunDetail(run: MockRunRecord): RunDetail {
+  const nodeRuns: NodeRun[] = [...run.nodeRuns].sort(compareNodeRuns).map((item) => ({
+    id: item.id,
+    nodeId: item.nodeId,
+    nodeType: item.nodeType,
+    nodeName: item.nodeName,
+    status: item.status,
+    attempt: item.attempt,
+    input: item.input ?? null,
+    output: item.output ?? null,
+    outputTruncated: item.outputTruncated,
+    errorCode: item.errorCode,
+    errorMessage: item.errorMessage,
+    startedAt: item.startedAt,
+    finishedAt: item.finishedAt,
+    durationMs: item.durationMs,
+  }))
+  return {
+    ...toRunSummary(run),
+    workflowVersionId: run.workflowVersionId,
+    input: run.input,
+    output: run.output,
+    nodeRuns,
+  }
+}
+
+/** 把未知的 definition 中的 start.inputs 提取为校验错误用（供运行创建时检查输入）。 */
+export function extractStartInputs(definition: WorkflowDefinitionJson): {
+  name: string
+  type: string
+  required: boolean
+  default?: unknown
+  description: string
+}[] {
+  const nodes = Array.isArray(definition.nodes) ? definition.nodes : []
+  const startNode = nodes.find((node) => isRecord(node) && node.type === 'start')
+  if (!isRecord(startNode) || !isRecord(startNode.config)) return []
+  const inputs = Array.isArray(startNode.config.inputs) ? startNode.config.inputs : []
+  const result: {
+    name: string
+    type: string
+    required: boolean
+    default?: unknown
+    description: string
+  }[] = []
+  for (const input of inputs) {
+    if (!isRecord(input) || typeof input.name !== 'string') continue
+    const item: {
+      name: string
+      type: string
+      required: boolean
+      default?: unknown
+      description: string
+    } = {
+      name: input.name,
+      type: typeof input.type === 'string' ? input.type : 'string',
+      required: input.required === true,
+      description: typeof input.description === 'string' ? input.description : '',
+    }
+    if (input.default !== undefined) item.default = input.default
+    result.push(item)
+  }
+  return result
+}
+
+export type StartInputSchema = ReturnType<typeof extractStartInputs>[number]
+
+/** 按 start.inputs 校验并补默认值（对应 workflow-engine.md 4.1 的运行输入校验）。 */
+export function validateRunInputAgainstSchema(
+  schema: StartInputSchema[],
+  rawInput: Record<string, unknown>,
+):
+  | { ok: true; value: Record<string, unknown> }
+  | { ok: false; message: string } {
+  const value: Record<string, unknown> = {}
+  for (const input of schema) {
+    const provided = Object.prototype.hasOwnProperty.call(rawInput, input.name)
+      ? rawInput[input.name]
+      : undefined
+    if (provided === undefined || provided === null) {
+      if (input.required) return { ok: false, message: `缺少必填参数：${input.name}` }
+      value[input.name] = input.default !== undefined ? input.default : null
+      continue
+    }
+    switch (input.type) {
+      case 'string':
+        if (typeof provided !== 'string') {
+          return { ok: false, message: `参数 ${input.name} 类型应为 string` }
+        }
+        break
+      case 'number':
+        if (typeof provided !== 'number' || !Number.isFinite(provided)) {
+          return { ok: false, message: `参数 ${input.name} 类型应为 number` }
+        }
+        break
+      case 'boolean':
+        if (typeof provided !== 'boolean') {
+          return { ok: false, message: `参数 ${input.name} 类型应为 boolean` }
+        }
+        break
+      case 'object':
+        if (!isRecord(provided)) {
+          return { ok: false, message: `参数 ${input.name} 类型应为 object` }
+        }
+        break
+      case 'array':
+        if (!Array.isArray(provided)) {
+          return { ok: false, message: `参数 ${input.name} 类型应为 array` }
+        }
+        break
+      default:
+        break
+    }
+    value[input.name] = provided
+  }
+  return { ok: true, value }
+}
+

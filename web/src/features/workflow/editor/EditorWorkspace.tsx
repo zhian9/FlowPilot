@@ -18,7 +18,10 @@ import {
   extractValidationErrors,
   type NodeType,
 } from '../definition'
+import { useRunStream } from '@/features/execution/useRunStream'
+
 import { AUTOSAVE_DELAY_MS } from './constants'
+import { DebugPanel } from './DebugPanel'
 import { EditorToolbar } from './EditorToolbar'
 import { FlowCanvas } from './FlowCanvas'
 import { NodeConfigPanel } from './NodeConfigPanel'
@@ -40,15 +43,28 @@ export function EditorWorkspace({ workflow }: EditorWorkspaceProps) {
   const { fitView, screenToFlowPosition } = useReactFlow()
   const canvasContainerRef = useRef<HTMLDivElement | null>(null)
 
-  const [validationPanelOpen, setValidationPanelOpen] = useState(false)
+  const [bottomPanel, setBottomPanel] = useState<'none' | 'validation' | 'debug'>('none')
   const [validating, setValidating] = useState(false)
   const [reloading, setReloading] = useState(false)
 
   const saveState = useEditorStore((state) => state.saveState)
   const saveError = useEditorStore((state) => state.saveError)
   const conflictMessage = useEditorStore((state) => state.conflictMessage)
+  const debugRunId = useEditorStore((state) => state.debugRunId)
 
   const workflowId = workflow.id
+
+  // 调试运行实时流：SSE（失败重连一次后降级轮询）；结果同步到编辑器 store 供画布/调试面板使用
+  const stream = useRunStream(debugRunId)
+  useEffect(() => {
+    if (debugRunId === null) return
+    useEditorStore.getState().syncDebugStream({
+      run: stream.run,
+      logs: stream.logs,
+      connection: stream.connection,
+      error: stream.error,
+    })
+  }, [debugRunId, stream.run, stream.logs, stream.connection, stream.error])
 
   const saveDraft = useCallback(
     async (options?: { silent?: boolean }) => {
@@ -70,7 +86,7 @@ export function EditorWorkspace({ workflow }: EditorWorkspaceProps) {
             toast.success('草稿已保存，校验通过')
           } else {
             toast.warning(`草稿已保存，发现 ${result.validation.errors.length} 个校验问题`)
-            setValidationPanelOpen(true)
+            setBottomPanel('validation')
           }
         }
         return result
@@ -80,7 +96,7 @@ export function EditorWorkspace({ workflow }: EditorWorkspaceProps) {
           toast.error('草稿修订冲突，已停止自动保存')
         } else if (isApiError(error) && error.code === ERROR_CODES.WORKFLOW_INVALID) {
           useEditorStore.getState().saveFailed(error.message, extractValidationErrors(error.data))
-          setValidationPanelOpen(true)
+          setBottomPanel('validation')
           toast.error(error.message)
         } else {
           const message = getErrorMessage(error, '保存草稿失败')
@@ -108,7 +124,7 @@ export function EditorWorkspace({ workflow }: EditorWorkspaceProps) {
         definition: useEditorStore.getState().toDefinitionJson(),
       })
       useEditorStore.getState().applyValidation(result)
-      setValidationPanelOpen(true)
+      setBottomPanel('validation')
       if (result.valid) {
         toast.success('校验通过')
       } else {
@@ -128,7 +144,7 @@ export function EditorWorkspace({ workflow }: EditorWorkspaceProps) {
       const draft = await workflowsApi.getDraft(workflowId)
       assertWorkflowDefinition(draft.definition)
       useEditorStore.getState().loadGraph(draft.definition, draft.revision)
-      setValidationPanelOpen(false)
+      setBottomPanel('none')
       toast.success('已重新加载服务端草稿')
     } catch (error) {
       toast.error(getErrorMessage(error, '重新加载草稿失败'))
@@ -136,6 +152,37 @@ export function EditorWorkspace({ workflow }: EditorWorkspaceProps) {
       setReloading(false)
     }
   }, [reloading, workflowId])
+
+  // 调试等需要基于已保存草稿的操作前：等待保存完成并确认没有冲突
+  const ensureSaved = useCallback(async (): Promise<boolean> => {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const state = useEditorStore.getState()
+      if (state.saveState === 'conflict') return false
+      if (state.saveState === 'saving') {
+        await new Promise((resolve) => window.setTimeout(resolve, 100))
+        continue
+      }
+      if (!state.dirty && state.revision !== null) return true
+      const result = await saveDraft({ silent: true })
+      if (!result) return false
+      return !useEditorStore.getState().dirty
+    }
+    return false
+  }, [saveDraft])
+
+  const handleToggleDebug = useCallback(() => {
+    if (bottomPanel === 'debug') {
+      useEditorStore.getState().clearDebugRun()
+      setBottomPanel('none')
+    } else {
+      setBottomPanel('debug')
+    }
+  }, [bottomPanel])
+
+  const handleCloseDebug = useCallback(() => {
+    useEditorStore.getState().clearDebugRun()
+    setBottomPanel((current) => (current === 'debug' ? 'none' : current))
+  }, [])
 
   const hasUnsavedChanges = useCallback(() => {
     const state = useEditorStore.getState()
@@ -229,8 +276,12 @@ export function EditorWorkspace({ workflow }: EditorWorkspaceProps) {
         onSave={handleManualSave}
         onValidate={() => void handleValidate()}
         validating={validating}
-        validationPanelOpen={validationPanelOpen}
-        onToggleValidationPanel={() => setValidationPanelOpen((open) => !open)}
+        validationPanelOpen={bottomPanel === 'validation'}
+        onToggleValidationPanel={() =>
+          setBottomPanel((current) => (current === 'validation' ? 'none' : 'validation'))
+        }
+        debugOpen={bottomPanel === 'debug'}
+        onToggleDebug={handleToggleDebug}
       />
 
       {saveState === 'conflict' ? (
@@ -279,12 +330,22 @@ export function EditorWorkspace({ workflow }: EditorWorkspaceProps) {
           <div className="relative min-h-0 flex-1 overflow-hidden">
             <FlowCanvas containerRef={canvasContainerRef} />
           </div>
-          {validationPanelOpen ? (
+          {bottomPanel === 'validation' ? (
             <ValidationPanel
               className="h-52 shrink-0 border-t"
               onLocate={handleLocate}
-              onClose={() => setValidationPanelOpen(false)}
+              onClose={() => setBottomPanel('none')}
             />
+          ) : null}
+          {bottomPanel === 'debug' ? (
+            <div className="h-80 shrink-0 border-t">
+              <DebugPanel
+                workflowId={workflowId}
+                ensureSaved={ensureSaved}
+                onShowValidation={() => setBottomPanel('validation')}
+                onClose={handleCloseDebug}
+              />
+            </div>
           ) : null}
         </div>
 

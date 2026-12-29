@@ -247,7 +247,7 @@ export const VALIDATION_ERROR_LABELS: Record<ValidationErrorCode, string> = {
   UNREACHABLE_NODE: '节点从开始节点不可达',
   CANNOT_REACH_END: '节点无法到达任何结束节点',
   TEMPLATE_SYNTAX: '模板语法错误',
-  NON_ANCESTOR_REF: '引用了非祖先节点或可能被跳过的节点',
+  NON_ANCESTOR_REF: '引用了非祖先节点，或 end 引用了不支配它的节点',
   INVALID_VARIABLE_REF: '无效的变量引用',
   MODEL_CONFIG_NOT_FOUND: '引用的模型配置不存在',
   KNOWLEDGE_BASE_NOT_FOUND: '引用的知识库不存在',

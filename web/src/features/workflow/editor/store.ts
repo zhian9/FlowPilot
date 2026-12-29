@@ -15,11 +15,14 @@ import type {
 import { create } from 'zustand'
 
 import type {
+  RunDetail,
+  RunLog,
   SaveDraftResult,
   ValidationError,
   ValidationResult,
   WorkflowDefinitionJson,
 } from '@/api'
+import type { RunConnectionState } from '@/features/execution/useRunStream'
 
 import {
   checkNewConnection,
@@ -56,6 +59,13 @@ export interface EditorState {
   validation: NormalizedValidation
   hasValidated: boolean
 
+  // ---- 调试运行（由 useRunStream 的同步结果驱动，节点卡片读取其状态徽标）----
+  debugRunId: number | null
+  debugRun: RunDetail | null
+  debugLogs: RunLog[]
+  debugConnection: RunConnectionState
+  debugError: string | null
+
   /** 从服务端草稿加载（或冲突后重新加载） */
   loadGraph: (definition: WorkflowDefinition, revision: number) => void
   reset: () => void
@@ -83,6 +93,14 @@ export interface EditorState {
   applyValidation: (result: ValidationResult) => void
   applyErrors: (errors: ValidationError[]) => void
   clearValidation: () => void
+  startDebugRun: (runId: number) => void
+  syncDebugStream: (snapshot: {
+    run: RunDetail | null
+    logs: RunLog[]
+    connection: RunConnectionState
+    error: string | null
+  }) => void
+  clearDebugRun: () => void
   toDefinition: () => WorkflowDefinition
   toDefinitionJson: () => WorkflowDefinitionJson
 }
@@ -116,6 +134,11 @@ function initialState() {
     conflictMessage: null as string | null,
     validation: createEmptyValidation(),
     hasValidated: false,
+    debugRunId: null as number | null,
+    debugRun: null as RunDetail | null,
+    debugLogs: [] as RunLog[],
+    debugConnection: 'idle' as RunConnectionState,
+    debugError: null as string | null,
   }
 }
 
@@ -418,6 +441,36 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   clearValidation: () => {
     set({ validation: createEmptyValidation(), hasValidated: false })
+  },
+
+  startDebugRun: (runId) => {
+    set({
+      debugRunId: runId,
+      debugRun: null,
+      debugLogs: [],
+      debugConnection: 'connecting',
+      debugError: null,
+    })
+  },
+
+  syncDebugStream: (snapshot) => {
+    if (get().debugRunId === null) return
+    set({
+      debugRun: snapshot.run,
+      debugLogs: snapshot.logs,
+      debugConnection: snapshot.connection,
+      debugError: snapshot.error,
+    })
+  },
+
+  clearDebugRun: () => {
+    set({
+      debugRunId: null,
+      debugRun: null,
+      debugLogs: [],
+      debugConnection: 'idle',
+      debugError: null,
+    })
   },
 
   toDefinition: () => {

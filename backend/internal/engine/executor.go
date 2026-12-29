@@ -42,6 +42,7 @@ const (
 	CodeJSONParseFailed       = "JSON_PARSE_FAILED"
 	CodeJSONPathNotFound      = "JSON_PATH_NOT_FOUND"
 	CodeApprovalRejected      = "APPROVAL_REJECTED"
+	CodeCodeExecutionFailed   = "CODE_EXECUTION_FAILED"
 	CodeHTTPRequestFailed     = "HTTP_REQUEST_FAILED"
 	CodeSSRFBlocked           = "SSRF_BLOCKED"
 	CodeKnowledgeBaseNotFound = "KNOWLEDGE_BASE_NOT_FOUND"

@@ -38,6 +38,7 @@ var (
 	agentHTTPToolKeys       = keySet("type", "name", "description", "method", "url", "headers", "query", "bodyType", "body", "failOnHttpError")
 	jsonParseConfigKeys     = keySet("input", "path")
 	humanApprovalConfigKeys = keySet("title", "description")
+	codeConfigKeys          = keySet("input", "code")
 )
 
 func keySet(keys ...string) map[string]struct{} {
@@ -309,6 +310,8 @@ func (s *parseState) parseConfig(node Node, path string, obj map[string]json.Raw
 		return s.parseJSONParseConfig(node.ID, path, obj)
 	case NodeTypeHumanApproval:
 		return s.parseHumanApprovalConfig(node.ID, path, obj)
+	case NodeTypeCode:
+		return s.parseCodeConfig(node.ID, path, obj)
 	default:
 		return nil
 	}
@@ -889,6 +892,34 @@ func (s *parseState) parseHumanApprovalConfig(nodeID, path string, obj map[strin
 		} else if utf8.RuneCountInString(cfg.Description) > 2000 {
 			s.add(CodeInvalidConfig, nodeID, "", path+".description", "description 长度不能超过 2000 个字符")
 		}
+	}
+	return cfg
+}
+
+func (s *parseState) parseCodeConfig(nodeID, path string, obj map[string]json.RawMessage) *CodeConfig {
+	s.checkUnknown(obj, codeConfigKeys, path, nodeID, "", CodeInvalidConfig)
+	cfg := &CodeConfig{}
+
+	if r, ok := obj["input"]; !ok {
+		s.add(CodeInvalidConfig, nodeID, "", path+".input", "缺少 input")
+	} else if IsJSONNull(r) {
+		s.add(CodeInvalidConfig, nodeID, "", path+".input", "input 必须是字符串模板")
+	} else if err := json.Unmarshal(r, &cfg.Input); err != nil {
+		s.add(CodeInvalidConfig, nodeID, "", path+".input", "input 必须是字符串模板")
+	} else if utf8.RuneCountInString(cfg.Input) > 2000 {
+		s.add(CodeInvalidConfig, nodeID, "", path+".input", "input 长度不能超过 2000 个字符")
+	}
+
+	if r, ok := obj["code"]; !ok {
+		s.add(CodeInvalidConfig, nodeID, "", path+".code", "缺少 code")
+	} else if IsJSONNull(r) {
+		s.add(CodeInvalidConfig, nodeID, "", path+".code", "code 必须是字符串")
+	} else if err := json.Unmarshal(r, &cfg.Code); err != nil {
+		s.add(CodeInvalidConfig, nodeID, "", path+".code", "code 必须是字符串")
+	} else if strings.TrimSpace(cfg.Code) == "" {
+		s.add(CodeInvalidConfig, nodeID, "", path+".code", "code 不能为空")
+	} else if utf8.RuneCountInString(cfg.Code) > 4000 {
+		s.add(CodeInvalidConfig, nodeID, "", path+".code", "code 长度不能超过 4000 个字符")
 	}
 	return cfg
 }

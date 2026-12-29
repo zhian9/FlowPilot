@@ -164,7 +164,7 @@ func (v *validator) validateEdges() {
 			case definition.NodeTypeEnd:
 				v.add(definition.CodeInvalidEndEdge, src.ID, edgeID, base+".source",
 					fmt.Sprintf("end 节点 %s 不能有出边", src.ID))
-			case definition.NodeTypeStart, definition.NodeTypeLLM, definition.NodeTypeHTTP, definition.NodeTypeKnowledge, definition.NodeTypeAgent, definition.NodeTypeJSONParse, definition.NodeTypeHumanApproval:
+			case definition.NodeTypeStart, definition.NodeTypeLLM, definition.NodeTypeHTTP, definition.NodeTypeKnowledge, definition.NodeTypeAgent, definition.NodeTypeJSONParse, definition.NodeTypeHumanApproval, definition.NodeTypeCode:
 				if e.SourceHandle != "out" {
 					v.add(definition.CodeInvalidHandle, src.ID, edgeID, base+".sourceHandle",
 						fmt.Sprintf("节点 %s 的 sourceHandle 必须为 out", src.ID))
@@ -349,6 +349,8 @@ func collectTemplateFields(n *definition.Node, base string) []templateField {
 		if cfg.Description != "" {
 			add(base+".description", cfg.Description)
 		}
+	case *definition.CodeConfig:
+		add(base+".input", cfg.Input)
 	case *definition.AgentConfig:
 		if cfg.SystemPrompt != "" {
 			add(base+".systemPrompt", cfg.SystemPrompt)

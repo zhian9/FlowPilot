@@ -72,6 +72,10 @@ func agentNode(id string, modelID int64, prompt string, tools ...any) map[string
 	}
 }
 
+func codeNodeDef(id, input, code string) map[string]any {
+	return map[string]any{"id": id, "type": "code", "config": map[string]any{"input": input, "code": code}}
+}
+
 func humanApprovalNode(id, title, description string) map[string]any {
 	cfg := map[string]any{"title": title}
 	if description != "" {
@@ -320,7 +324,7 @@ func TestValidationNodeAndEdgeCodes(t *testing.T) {
 		}
 	})
 	t.Run("unknown node types", func(t *testing.T) {
-		for _, typ := range []string{"code", "foo"} {
+		for _, typ := range []string{"foo", "unknown_type"} {
 			nodes := []any{
 				startNode("start_1"),
 				map[string]any{"id": "x", "type": typ, "config": map[string]any{}},
@@ -1210,6 +1214,76 @@ func TestValidationHumanApprovalNode(t *testing.T) {
 		errs := validateNodes(t, nodes, edges, ValidateContext{})
 		if e := findCodeFor(errs, definition.CodeInvalidHandle, "approval_1"); e == nil {
 			t.Errorf("errs = %+v, want INVALID_HANDLE for approval_1", errs)
+		}
+	})
+}
+
+func TestValidationCodeNode(t *testing.T) {
+	t.Parallel()
+
+	t.Run("valid workflow with template input and literal code", func(t *testing.T) {
+		nodes := []any{
+			startNode("start_1"),
+			codeNodeDef("code_1", "{{ start_1.question }}", "return { literal: '{{ not_a_template }}', q: input };"),
+			endNode("end_1", "{{ code_1.value.q }}"),
+		}
+		edges := []any{
+			edge("e1", "start_1", "out", "code_1"),
+			edge("e2", "code_1", "out", "end_1"),
+		}
+		errs := validateNodes(t, nodes, edges, ValidateContext{})
+		if len(errs) != 0 {
+			t.Errorf("errs = %+v, want none", errs)
+		}
+	})
+
+	t.Run("template syntax in input", func(t *testing.T) {
+		nodes := []any{startNode("start_1"), codeNodeDef("code_1", "{{ start_1.question", "return 1;"), endNode("end_1", "{{ code_1.value }}")}
+		edges := []any{edge("e1", "start_1", "out", "code_1"), edge("e2", "code_1", "out", "end_1")}
+		errs := validateNodes(t, nodes, edges, ValidateContext{})
+		if e := findCodeFor(errs, definition.CodeTemplateSyntax, "code_1"); e == nil || !strings.Contains(e.Path, "config.input") {
+			t.Errorf("errs = %+v, want TEMPLATE_SYNTAX on code_1.config.input", errs)
+		}
+	})
+
+	t.Run("non ancestor reference in input", func(t *testing.T) {
+		nodes := []any{
+			startNode("start_1"),
+			llmNode("llm_1", 1, "{{ start_1.question }}"),
+			codeNodeDef("code_1", "{{ llm_1.text }}", "return input;"),
+			endNode("end_1", "{{ start_1.question }}"),
+		}
+		edges := []any{
+			edge("e1", "start_1", "out", "llm_1"),
+			edge("e2", "llm_1", "out", "end_1"),
+			edge("e3", "start_1", "out", "code_1"),
+			edge("e4", "code_1", "out", "end_1"),
+		}
+		errs := validateNodes(t, nodes, edges, chatCtx)
+		if e := findCodeFor(errs, definition.CodeNonAncestorRef, "code_1"); e == nil || !strings.Contains(e.Path, "config.input") {
+			t.Errorf("errs = %+v, want NON_ANCESTOR_REF on code_1.config.input", errs)
+		}
+	})
+
+	t.Run("retry is not allowed", func(t *testing.T) {
+		n := codeNodeDef("code_1", "{{ start_1.question }}", "return input;")
+		n["retry"] = map[string]any{"maxAttempts": 2, "backoffMs": 100}
+		nodes := []any{startNode("start_1"), n, endNode("end_1", "{{ code_1.value }}")}
+		edges := []any{edge("e1", "start_1", "out", "code_1"), edge("e2", "code_1", "out", "end_1")}
+		errs := validateNodes(t, nodes, edges, ValidateContext{})
+		if !hasCodeWithPath(errs, definition.CodeInvalidConfig, "retry", "") {
+			t.Errorf("errs = %+v, want INVALID_CONFIG on retry", errs)
+		}
+	})
+
+	t.Run("source handle must be out", func(t *testing.T) {
+		nodes := []any{startNode("start_1"), codeNodeDef("code_1", "{{ start_1.question }}", "return input;"), endNode("end_1", "{{ code_1.value }}")}
+		edges := []any{edge("e1", "start_1", "out", "code_1"), map[string]any{
+			"id": "e2", "source": "code_1", "sourceHandle": "true", "target": "end_1", "targetHandle": "in",
+		}}
+		errs := validateNodes(t, nodes, edges, ValidateContext{})
+		if e := findCodeFor(errs, definition.CodeInvalidHandle, "code_1"); e == nil {
+			t.Errorf("errs = %+v, want INVALID_HANDLE for code_1", errs)
 		}
 	})
 }

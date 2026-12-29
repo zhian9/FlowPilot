@@ -141,6 +141,7 @@ func run() error {
 	registry.MustRegister(nodes.NewAgent(aiClient, modelConfigSvc, knowledgeSvc, modelConfigSvc, aiClient, qdrantClient, cfg.HTTPNodeAllowPrivate))
 	registry.MustRegister(nodes.NewJSONParse())
 	registry.MustRegister(nodes.NewHumanApproval(approvalCoordinator))
+	registry.MustRegister(nodes.NewCode())
 
 	eventBus := execution.NewEventBus(rdb, log)
 	queue := execution.NewRedisQueue(rdb, log)

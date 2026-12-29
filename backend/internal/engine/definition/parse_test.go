@@ -113,6 +113,7 @@ func TestParseDefaultsForAllNodeTypes(t *testing.T) {
 			map[string]any{"id": "a", "type": "agent", "config": map[string]any{"modelConfigId": 1, "userPrompt": "hi"}},
 			map[string]any{"id": "j", "type": "json_parse", "config": map[string]any{"input": "{{ s.q }}", "path": "a.b[0]"}},
 			map[string]any{"id": "approval", "type": "human_approval", "config": map[string]any{"title": "确认 {{ s.q }}"}},
+			map[string]any{"id": "code1", "type": "code", "config": map[string]any{"input": "{{ s.q }}", "code": "return input;"}},
 			map[string]any{"id": "c", "type": "condition", "config": map[string]any{"expression": map[string]any{
 				"type": "group", "logic": "and", "conditions": []any{map[string]any{
 					"type": "condition", "left": "{{ s.q }}", "operator": "is_empty",
@@ -188,6 +189,15 @@ func TestParseDefaultsForAllNodeTypes(t *testing.T) {
 	hacfg, ok := hap.Config.(*HumanApprovalConfig)
 	if !ok || hacfg.Title != "确认 {{ s.q }}" || hacfg.Description != "" {
 		t.Errorf("human_approval config = %#v", hap.Config)
+	}
+
+	codeNode := byID["code1"]
+	if codeNode.Name != "代码执行" || codeNode.TimeoutMs != 5000 || codeNode.Retry != (Retry{MaxAttempts: 1, BackoffMs: 500}) {
+		t.Errorf("code node = %+v", codeNode)
+	}
+	ccfg, ok := codeNode.Config.(*CodeConfig)
+	if !ok || ccfg.Input != "{{ s.q }}" || ccfg.Code != "return input;" {
+		t.Errorf("code config = %#v", codeNode.Config)
 	}
 
 	cond := byID["c"]
@@ -475,15 +485,15 @@ func manyKeyValues(n int) []any {
 
 func TestParseUnknownNodeTypeHasNoParseErrors(t *testing.T) {
 	t.Parallel()
-	raw := oneNodeDef(t, map[string]any{"id": "a", "type": "code", "config": map[string]any{"model": "x"}})
+	raw := oneNodeDef(t, map[string]any{"id": "a", "type": "unknown_node", "config": map[string]any{"model": "x"}})
 	def, errs := Parse(raw)
 	if len(errs) != 0 {
 		t.Errorf("Parse() errors = %+v, want none (validator reports UNKNOWN_NODE_TYPE)", errs)
 	}
-	if def.Nodes[0].Type != "code" || def.Nodes[0].ConfigValid || def.Nodes[0].Config != nil {
+	if def.Nodes[0].Type != "unknown_node" || def.Nodes[0].ConfigValid || def.Nodes[0].Config != nil {
 		t.Errorf("node = %+v", def.Nodes[0])
 	}
-	if def.Nodes[0].TimeoutMs != 5000 || def.Nodes[0].Name != "code" {
+	if def.Nodes[0].TimeoutMs != 5000 || def.Nodes[0].Name != "unknown_node" {
 		t.Errorf("defaults for unknown type: %+v", def.Nodes[0])
 	}
 }
@@ -891,6 +901,60 @@ func TestParseHumanApprovalConfigErrors(t *testing.T) {
 	_, errs := Parse(oneNodeDef(t, map[string]any{
 		"id": "approval_1", "type": "human_approval", "retry": map[string]any{"maxAttempts": 2},
 		"config": map[string]any{"title": "x"},
+	}))
+	if !hasErr(errs, CodeInvalidConfig, "retry", "") {
+		t.Errorf("Parse(retry) errors = %+v, want INVALID_CONFIG on retry", errs)
+	}
+}
+
+func TestParseCodeConfig(t *testing.T) {
+	t.Parallel()
+	def, errs := Parse(oneNodeDef(t, map[string]any{
+		"id": "code_1", "type": "code",
+		"config": map[string]any{"input": "{{ s.q }}", "code": "return { v: input }; // {{ literal }}"},
+	}))
+	if len(errs) != 0 {
+		t.Fatalf("Parse() errors = %+v", errs)
+	}
+	cfg := def.Nodes[0].Config.(*CodeConfig)
+	if cfg.Input != "{{ s.q }}" || cfg.Code != "return { v: input }; // {{ literal }}" {
+		t.Errorf("config = %+v", cfg)
+	}
+}
+
+func TestParseCodeConfigErrors(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		config  map[string]any
+		pathSub string
+	}{
+		{name: "missing input", config: map[string]any{"code": "return 1;"}, pathSub: "config.input"},
+		{name: "null input", config: map[string]any{"input": nil, "code": "return 1;"}, pathSub: "config.input"},
+		{name: "input wrong type", config: map[string]any{"input": 5, "code": "return 1;"}, pathSub: "config.input"},
+		{name: "input too long", config: map[string]any{"input": strings.Repeat("a", 2001), "code": "return 1;"}, pathSub: "config.input"},
+		{name: "missing code", config: map[string]any{"input": "x"}, pathSub: "config.code"},
+		{name: "null code", config: map[string]any{"input": "x", "code": nil}, pathSub: "config.code"},
+		{name: "code wrong type", config: map[string]any{"input": "x", "code": 5}, pathSub: "config.code"},
+		{name: "empty code", config: map[string]any{"input": "x", "code": ""}, pathSub: "config.code"},
+		{name: "whitespace code", config: map[string]any{"input": "x", "code": "  \n\t "}, pathSub: "config.code"},
+		{name: "code too long", config: map[string]any{"input": "x", "code": strings.Repeat("a", 4001)}, pathSub: "config.code"},
+		{name: "unknown config field", config: map[string]any{"input": "x", "code": "return 1;", "extra": 1}, pathSub: "config.extra"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, errs := Parse(oneNodeDef(t, map[string]any{"id": "code_1", "type": "code", "config": tt.config}))
+			if !hasErr(errs, CodeInvalidConfig, tt.pathSub, "") {
+				t.Errorf("Parse() errors = %+v, want INVALID_CONFIG path containing %q", errs, tt.pathSub)
+			}
+		})
+	}
+
+	// retry is not supported for code.
+	_, errs := Parse(oneNodeDef(t, map[string]any{
+		"id": "code_1", "type": "code", "retry": map[string]any{"maxAttempts": 2},
+		"config": map[string]any{"input": "x", "code": "return 1;"},
 	}))
 	if !hasErr(errs, CodeInvalidConfig, "retry", "") {
 		t.Errorf("Parse(retry) errors = %+v, want INVALID_CONFIG on retry", errs)

@@ -19,6 +19,7 @@ const (
 	NodeTypeAgent         = "agent"
 	NodeTypeJSONParse     = "json_parse"
 	NodeTypeHumanApproval = "human_approval"
+	NodeTypeCode          = "code"
 )
 
 // Reserved node IDs and template roots.
@@ -272,10 +273,19 @@ type HumanApprovalConfig struct {
 // NodeType implements NodeConfig.
 func (*HumanApprovalConfig) NodeType() string { return NodeTypeHumanApproval }
 
+// CodeConfig is the typed config of a code node.
+type CodeConfig struct {
+	Input string
+	Code  string
+}
+
+// NodeType implements NodeConfig.
+func (*CodeConfig) NodeType() string { return NodeTypeCode }
+
 // IsKnownNodeType reports whether t is a supported node type.
 func IsKnownNodeType(t string) bool {
 	switch t {
-	case NodeTypeStart, NodeTypeEnd, NodeTypeLLM, NodeTypeCondition, NodeTypeHTTP, NodeTypeKnowledge, NodeTypeAgent, NodeTypeJSONParse, NodeTypeHumanApproval:
+	case NodeTypeStart, NodeTypeEnd, NodeTypeLLM, NodeTypeCondition, NodeTypeHTTP, NodeTypeKnowledge, NodeTypeAgent, NodeTypeJSONParse, NodeTypeHumanApproval, NodeTypeCode:
 		return true
 	default:
 		return false
@@ -309,7 +319,7 @@ func NodeAllowsRetry(t string) bool {
 // DefaultTimeoutMs returns the default timeout for a node type.
 func DefaultTimeoutMs(t string) int {
 	switch t {
-	case NodeTypeStart, NodeTypeEnd, NodeTypeCondition, NodeTypeJSONParse:
+	case NodeTypeStart, NodeTypeEnd, NodeTypeCondition, NodeTypeJSONParse, NodeTypeCode:
 		return 5000
 	case NodeTypeHTTP:
 		return 30000
@@ -347,6 +357,8 @@ func DefaultNodeName(t string) string {
 		return "JSON 解析"
 	case NodeTypeHumanApproval:
 		return "人工审批"
+	case NodeTypeCode:
+		return "代码执行"
 	default:
 		return t
 	}

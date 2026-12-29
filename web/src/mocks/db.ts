@@ -147,6 +147,38 @@ export interface MockRunLogRecord {
   createdAt: string
 }
 
+export interface MockKnowledgeBaseRecord {
+  id: number
+  userId: number
+  name: string
+  description: string
+  embeddingModelId: number
+  chunkSize: number
+  chunkOverlap: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface MockDocumentRecord {
+  id: number
+  kbId: number
+  userId: number
+  name: string
+  sourceType: 'file' | 'text'
+  fileName: string
+  fileSize: number
+  mimeType: string
+  status: 'pending' | 'processing' | 'ready' | 'failed'
+  chunkCount: number
+  errorMessage: string
+  createdAt: string
+  updatedAt: string
+  /** 文档文本（Mock 切分/检索用） */
+  content: string
+  /** 处理开始时间（毫秒时间戳）；Mock 按经过时间推进 pending → processing → ready/failed */
+  processingStartedAt: number
+}
+
 export interface MockDb {
   nextId: {
     user: number
@@ -156,6 +188,8 @@ export interface MockDb {
     run: number
     nodeRun: number
     runLog: number
+    knowledgeBase: number
+    document: number
   }
   users: MockUserRecord[]
   refreshTokens: MockRefreshTokenRecord[]
@@ -164,6 +198,8 @@ export interface MockDb {
   workflowVersions: MockWorkflowVersionRecord[]
   runs: MockRunRecord[]
   runLogs: MockRunLogRecord[]
+  knowledgeBases: MockKnowledgeBaseRecord[]
+  documents: MockDocumentRecord[]
 }
 
 const STORAGE_KEY = 'flowpilot.mock.db.v1'
@@ -173,7 +209,7 @@ let memoryFallback: MockDb | null = null
 function createSeedDb(): MockDb {
   const now = new Date().toISOString()
   return {
-    nextId: { user: 2, modelConfig: 1, workflow: 1, workflowVersion: 1, run: 1, nodeRun: 1, runLog: 1 },
+    nextId: { user: 2, modelConfig: 1, workflow: 1, workflowVersion: 1, run: 1, nodeRun: 1, runLog: 1, knowledgeBase: 1, document: 1 },
     users: [
       {
         id: 1,
@@ -192,6 +228,8 @@ function createSeedDb(): MockDb {
     workflowVersions: [],
     runs: [],
     runLogs: [],
+    knowledgeBases: [],
+    documents: [],
   }
 }
 
@@ -213,12 +251,16 @@ function hydrateDb(db: MockDb): MockDb {
   db.workflowVersions = Array.isArray(db.workflowVersions) ? db.workflowVersions : []
   db.runs = Array.isArray(db.runs) ? db.runs : []
   db.runLogs = Array.isArray(db.runLogs) ? db.runLogs : []
+  db.knowledgeBases = Array.isArray(db.knowledgeBases) ? db.knowledgeBases : []
+  db.documents = Array.isArray(db.documents) ? db.documents : []
   db.nextId.workflow = typeof db.nextId.workflow === 'number' ? db.nextId.workflow : 1
   db.nextId.workflowVersion =
     typeof db.nextId.workflowVersion === 'number' ? db.nextId.workflowVersion : 1
   db.nextId.run = typeof db.nextId.run === 'number' ? db.nextId.run : 1
   db.nextId.nodeRun = typeof db.nextId.nodeRun === 'number' ? db.nextId.nodeRun : 1
   db.nextId.runLog = typeof db.nextId.runLog === 'number' ? db.nextId.runLog : 1
+  db.nextId.knowledgeBase = typeof db.nextId.knowledgeBase === 'number' ? db.nextId.knowledgeBase : 1
+  db.nextId.document = typeof db.nextId.document === 'number' ? db.nextId.document : 1
   for (const workflow of db.workflows) {
     if (workflow.publishedAt === undefined) {
       workflow.publishedAt = workflow.status === 'published' ? workflow.updatedAt : null

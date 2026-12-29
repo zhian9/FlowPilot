@@ -72,7 +72,7 @@ web/
 │   │   ├── types.ts              # openapi.yaml 对应的全部请求/响应类型与枚举
 │   │   ├── sse.ts                # fetch 事件流（带 Authorization、40102 刷新重连）+ parseSseStream 解析器
 │   │   ├── auth.ts / users.ts / modelConfigs.ts / workflows.ts / runs.ts
-│   │   ├── publishedWorkflows.ts / knowledgeBases.ts
+│   │   ├── publishedWorkflows.ts / knowledgeBases.ts / documents.ts
 │   │   └── index.ts
 │   ├── mocks/                    # MSW Mock（仅开发/演示）
 │   │   ├── db.ts                 # localStorage 持久化的最小 Mock 数据（用户、模型配置、工作流、版本、运行、日志）
@@ -82,6 +82,7 @@ web/
 │   │   ├── runHandlers.ts        # 运行创建/列表/详情/日志/取消、SSE 事件流、已发布工作流、知识库列表
 │   │   ├── run-simulator.ts      # Mock 运行模拟器（执行计划、按时间推进、模板/条件求值、事件生成）
 │   │   ├── runEvents.ts          # Mock 运行事件总线（SSE 订阅/广播）
+│   │   ├── knowledgeHandlers.ts  # 知识库 CRUD、文档上传/文本/详情/删除/重新处理、检索测试（含处理流水线模拟）
 │   │   ├── utils.ts              # 信封、Mock Token、鉴权、序列化
 │   │   └── browser.ts
 │   ├── stores/auth.ts            # 登录态（Zustand）
@@ -94,7 +95,7 @@ web/
 │   │   ├── workflows/            # 工作流列表页（搜索/筛选/分页/创建/复制/删除）
 │   │   ├── execution/            # 执行相关：状态徽标、JsonView、RunLogList、RunInputForm、useRunStream、RunLivePanel、RunsPage、RunDetailPage
 │   │   ├── published/            # 已发布工作流列表（/published）与详情/运行页（/published/:id）
-│   │   ├── knowledge/            # 知识库（P4 占位）
+│   │   ├── knowledge/            # 知识库列表/详情、创建/编辑对话框、上传/粘贴文本对话框、文档轮询 Hook、上传与轮询纯函数
 │   │   ├── model-configs/        # 模型配置（列表、筛选、表单对话框、删除确认、连通性测试）
 │   │   ├── not-found/
 │   │   └── workflow/
@@ -122,7 +123,8 @@ web/
 | `/published/:id` | 已发布工作流详情与运行（动态参数表单 + 实时进度/结果） | 需登录 |
 | `/runs` | 运行记录（按工作流/状态/范围筛选、分页） | 需登录 |
 | `/runs/:id` | 运行详情（节点时间线、输入输出、日志、取消；运行中实时刷新） | 需登录（所有者或触发者，否则 40401） |
-| `/knowledge` | 知识库（占位） | 需登录 |
+| `/knowledge` | 知识库列表（创建/编辑/删除/进入详情） | 需登录 |
+| `/knowledge/:id` | 知识库详情（文档上传/粘贴/状态轮询/重处理/删除、检索测试） | 需登录（仅所有者，越权 40401） |
 | `/models` | 模型配置（列表、按 kind 筛选、创建/编辑、删除、连通性测试） | 需登录 |
 | `*` | 404 | 公开 |
 
@@ -146,10 +148,12 @@ web/
   - 模型配置：`GET/POST /model-configs`、`GET/PATCH/DELETE /model-configs/{id}`、`POST /model-configs/{id}/test`；
   - 工作流：`GET/POST /workflows`、`GET/PATCH/DELETE /workflows/{id}`、`GET/PUT /workflows/{id}/draft`、`POST /workflows/{id}/validate`、`POST /workflows/{id}/publish`、`POST /workflows/{id}/offline`、`GET /workflows/{id}/versions`、`GET /workflows/{id}/versions/{version}`、`POST /workflows/{id}/duplicate`；
   - 运行：`POST /workflows/{id}/runs`、`GET /runs`、`GET /runs/{id}`、`GET /runs/{id}/logs`、`GET /runs/{id}/events`（SSE 流式响应）、`POST /runs/{id}/cancel`；
-  - 已发布 / 下拉数据：`GET /published-workflows`、`GET /published-workflows/{id}`、`GET /knowledge-bases`（当前返回空列表，知识库 Mock 随 P4 补充）。
+  - 已发布：`GET /published-workflows`、`GET /published-workflows/{id}`；
+  - 知识库：`GET/POST /knowledge-bases`、`GET/PATCH/DELETE /knowledge-bases/{id}`、`POST /knowledge-bases/{id}/search`、`GET/POST /knowledge-bases/{id}/documents`（multipart 上传）、`POST /knowledge-bases/{id}/documents/text`、`GET/DELETE /documents/{id}`、`POST /documents/{id}/reprocess`。
 - Mock 响应遵循契约：信封格式、HTTP 状态码与业务错误码（40001/40002/40101/40102/40401/40901/40902/50301）。
 - 工作流 Mock 的校验器（`src/mocks/workflow-validator.ts`）是**轻量实现**，用于在真实后端校验器就绪前演示错误结构：覆盖结构、节点/边基础规则、start/end 数量、连通性、环、条件句柄计数、模板引用（祖先 / end 必然执行）、llm 模型引用等；后端校验器是最终权威。
 - 草稿保存 Mock 按乐观锁校验 `revision`，不一致返回 `40902`；发布前对草稿做校验，不通过返回 `40002` 且 `data.errors` 为校验错误列表。
+- 知识库 Mock：文档处理流水线按时间模拟（创建后约 0.9s 进入 `processing`，1.8s 进入终态 `ready` / `failed`，读取接口时推进）；文档名称或文件名包含 `fail` 时模拟 `failed` 并给出 `errorMessage`；`reprocess` 仅 `failed` 可用（否则 40901）并重新计时；检索测试基于文档文本做简单的字符重合评分（无重合返回空列表），返回 `chunks` 与 `latencyMs`；删除知识库时级联删除其文档；删除被知识库引用的模型配置返回 `40901`。
 - 运行 Mock（`run-simulator.ts`）：创建运行时根据定义生成确定性的"执行计划"（start → 就绪节点顺序执行；condition 按表达式求值选择 true/false 分支；end 为 OR 汇合；失败快速终止；多 end 取字典序最小者），按时间（约每 0.5～0.7 秒一个节点）推进，生成与契约一致的 `nodeRuns` 与 `runLogs`；读取运行/日志/列表时也会推进。URL 含 `mock-fail` 的 http 节点模拟 `HTTP_REQUEST_FAILED`；引用不存在模型配置的 llm 节点模拟 `MODEL_CONFIG_NOT_FOUND`。
 - SSE Mock：`GET /runs/{id}/events` 返回真实 `text/event-stream` 的 `ReadableStream`，依次推送 `run.snapshot`、`run.started`、`node.started`、`node.finished`、`run.log`、`run.finished`，与真实后端帧格式一致；客户端 SSE 不可用时自动降级为 1 秒轮询。
 - 连通性测试 Mock 约定：`apiKey` 中包含 `invalid` 时返回 `ok=false` 与错误原因，否则返回 `ok=true`。
@@ -215,6 +219,20 @@ web/
 ### 单元测试（Vitest）
 
 - 新增：`definition/{dominance,variables,template,runInput,condition}.test.ts`、`api/sse.test.ts`；更新 `mocks/workflow-validator.test.ts`（支配规则：分支 end 引用本分支节点合法；两分支汇入同一 end 引用分支内节点报 `NON_ANCESTOR_REF`）。当前共 11 个测试文件 79 个用例。
+
+## 知识库（P4）
+
+- `/knowledge` 列表（不分页，按 createdAt 倒序）：展示 name、description、embeddingModelName · dimensions、chunkSize/chunkOverlap、documentCount、chunkCount、updatedAt；卡片操作：进入详情、编辑（仅 name/description）、删除（确认框提示级联删除文档/分片/向量与原始文件）。
+- 创建知识库对话框：name（1～100）、description（≤500）、embeddingModelId 下拉（`GET /model-configs?kind=embedding`，显示名称/模型/维度；空列表提示前往模型配置页创建并给出链接）、chunkSize（100～2000，默认 500）、chunkOverlap（0～chunkSize/2，默认 80，随 chunkSize 联动校验）；提交中按钮 loading；40901 等服务端 message 内联展示；创建成功后进入详情页。
+- `/knowledge/:id` 详情：基本信息与统计（文档数/分片数，处理完成后自动刷新）；`GET /knowledge-bases/{id}` 40401 时展示错误页。
+  - 文档区：状态筛选（全部 / pending / processing / ready / failed）+ 分页；展示名称、来源类型（文件 / 粘贴文本）、fileName、大小（`humanFileSize`）、状态徽标、分片数、errorMessage、创建时间。
+  - 上传文件：`accept=".txt,.md,.pdf"`，前端即时校验扩展名与 ≤20MB（不合法禁用提交并提示）；可选显示名（留空由后端取文件名去扩展名）；multipart 提交 `POST /knowledge-bases/{id}/documents`（上传中禁用按钮）。
+  - 粘贴文本：name（1～255）+ content（1～1,000,000，带字符计数），`POST /knowledge-bases/{id}/documents/text`。
+  - 状态轮询（`useDocumentPolling`）：对列表中的非终态文档调用 `GET /documents/{id}`，间隔 1s；连续 5 次无状态变化放宽到 2s，再 5 次上限 3s；到达 ready/failed 或单文档超过 5 分钟停止（超时 toast 提示并刷新列表）；离开页面/文档不再需要轮询时清理定时器并中止在途请求；文档变为终态时刷新知识库统计。
+  - 文档操作：删除（确认框）；`failed` 文档显示「重新处理」（`POST /documents/{id}/reprocess`，202 后重新进入轮询）；非 failed 不显示该按钮。
+  - 检索测试：query（1～1000，必填）、topK（1～10，默认 4）、scoreThreshold（0～1，默认 0）→ `POST /knowledge-bases/{id}/search`；展示命中数与 latencyMs、每个片段的 `documentName#chunkIndex`、score 与内容；无命中/阈值过滤后为空显示空态；50301 等错误内联展示。
+- 编辑器衔接：knowledge 节点配置的下拉在节点表单挂载（选中节点）时重新拉取最新知识库列表，并提供「刷新列表」按钮；模型配置页删除被知识库引用的配置时内联展示后端 40901 message。
+- 单元测试：`features/knowledge/utils.test.ts`（上传扩展名/大小/空文件校验、humanFileSize、切分参数校验、轮询间隔与 5 分钟超时、状态签名）。当前共 12 个测试文件 92 个用例。
 
 ## 变更约定
 

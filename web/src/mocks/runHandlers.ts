@@ -552,16 +552,6 @@ function handleGetPublishedWorkflow() {
   })
 }
 
-function handleListKnowledgeBases() {
-  return http.get('*/api/v1/knowledge-bases', async ({ request }) => {
-    await simulateLatency()
-    const auth = requireAuth(request)
-    if (!auth.ok) return auth.response
-    // 知识库模块（P4）尚未实现 Mock 数据；返回空列表供节点配置下拉使用
-    return ok([])
-  })
-}
-
 export const runHandlers = [
   handleCreateRun(),
   handleListRuns(),
@@ -571,5 +561,4 @@ export const runHandlers = [
   handleCancelRun(),
   handleListPublishedWorkflows(),
   handleGetPublishedWorkflow(),
-  handleListKnowledgeBases(),
 ]

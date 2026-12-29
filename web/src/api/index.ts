@@ -10,6 +10,7 @@ export { workflowsApi } from './workflows'
 export { runsApi } from './runs'
 export { publishedWorkflowsApi } from './publishedWorkflows'
 export { knowledgeBasesApi } from './knowledgeBases'
+export { documentsApi } from './documents'
 export {
   fetchRunEventStream,
   parseSseStream,

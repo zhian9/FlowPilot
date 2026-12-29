@@ -1,3 +1,4 @@
+import { RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 
@@ -7,6 +8,7 @@ import {
   knowledgeBasesApi,
   type KnowledgeBase,
 } from '@/api'
+import { Button } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
 import { DEFINITION_LIMITS, type VariableGroup } from '@/features/workflow/definition'
 
@@ -25,9 +27,12 @@ export function KnowledgeConfigForm({ nodeId, config, variables }: KnowledgeConf
   const updateNode = useEditorStore((state) => state.updateNode)
   const [knowledgeBases, setKnowledgeBases] = useState<KnowledgeBase[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const [refreshTick, setRefreshTick] = useState(0)
 
+  // 每次选中节点 / 点击刷新时重新拉取最新知识库列表（知识库可能在其它页面新增或删除）
   useEffect(() => {
     const controller = new AbortController()
+    setLoadError(null)
     knowledgeBasesApi
       .list(controller.signal)
       .then((items) => {
@@ -38,7 +43,7 @@ export function KnowledgeConfigForm({ nodeId, config, variables }: KnowledgeConf
         setLoadError(getErrorMessage(error, '加载知识库失败'))
       })
     return () => controller.abort()
-  }, [])
+  }, [refreshTick])
 
   const patchConfig = (patch: Record<string, unknown>) => {
     updateNode(nodeId, { config: { ...config, ...patch } })
@@ -68,20 +73,35 @@ export function KnowledgeConfigForm({ nodeId, config, variables }: KnowledgeConf
         htmlFor="knowledge-base"
         error={knowledgeBaseId <= 0 ? '请选择知识库' : null}
       >
-        <Select
-          id="knowledge-base"
-          data-testid="knowledge-base"
-          value={knowledgeBaseId}
-          onChange={(event) => patchConfig({ knowledgeBaseId: Number(event.target.value) })}
-        >
-          <option value={0}>请选择知识库</option>
-          {knowledgeBases?.map((kb) => (
-            <option key={kb.id} value={kb.id}>
-              {kb.name}（{kb.embeddingModelName} · {kb.dimensions} 维）
-            </option>
-          ))}
-          {selectedMissing ? <option value={knowledgeBaseId}>#{knowledgeBaseId}（已删除或不可用）</option> : null}
-        </Select>
+        <div className="flex items-center gap-2">
+          <Select
+            id="knowledge-base"
+            data-testid="knowledge-base"
+            value={knowledgeBaseId}
+            onChange={(event) => patchConfig({ knowledgeBaseId: Number(event.target.value) })}
+          >
+            <option value={0}>请选择知识库</option>
+            {knowledgeBases?.map((kb) => (
+              <option key={kb.id} value={kb.id}>
+                {kb.name}（{kb.embeddingModelName} · {kb.dimensions} 维）
+              </option>
+            ))}
+            {selectedMissing ? (
+              <option value={knowledgeBaseId}>#{knowledgeBaseId}（已删除或不可用）</option>
+            ) : null}
+          </Select>
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            className="h-9 w-9 shrink-0"
+            onClick={() => setRefreshTick((tick) => tick + 1)}
+            title="刷新知识库列表"
+            data-testid="knowledge-base-refresh"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+          </Button>
+        </div>
       </Field>
 
       {loadError ? <p className="text-xs text-destructive">{loadError}</p> : null}

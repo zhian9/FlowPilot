@@ -4,7 +4,8 @@ import { LoginPage } from '@/features/auth/LoginPage'
 import { RegisterPage } from '@/features/auth/RegisterPage'
 import { RunDetailPage } from '@/features/execution/RunDetailPage'
 import { RunsPage } from '@/features/execution/RunsPage'
-import { KnowledgePage } from '@/features/knowledge/KnowledgePage'
+import { KnowledgeDetailPage } from '@/features/knowledge/KnowledgeDetailPage'
+import { KnowledgeListPage } from '@/features/knowledge/KnowledgeListPage'
 import { ModelConfigsPage } from '@/features/model-configs/ModelConfigsPage'
 import { NotFoundPage } from '@/features/not-found/NotFoundPage'
 import { PublishedPage } from '@/features/published/PublishedPage'
@@ -44,7 +45,8 @@ export const router = createBrowserRouter([
           { path: 'published/:id', element: <PublishedWorkflowDetailPage /> },
           { path: 'runs', element: <RunsPage /> },
           { path: 'runs/:id', element: <RunDetailPage /> },
-          { path: 'knowledge', element: <KnowledgePage /> },
+          { path: 'knowledge', element: <KnowledgeListPage /> },
+          { path: 'knowledge/:id', element: <KnowledgeDetailPage /> },
           { path: 'models', element: <ModelConfigsPage /> },
         ],
       },

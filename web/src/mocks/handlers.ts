@@ -23,6 +23,7 @@ import {
 } from '@/api/types'
 
 import { readMockDb, writeMockDb, type MockDb, type MockModelConfigRecord, type MockUserRecord } from './db'
+import { knowledgeHandlers } from './knowledgeHandlers'
 import { runHandlers } from './runHandlers'
 import { workflowHandlers } from './workflowHandlers'
 import {
@@ -532,7 +533,12 @@ function handleDeleteModelConfig() {
     if (index < 0) {
       return fail(404, ERROR_CODES.NOT_FOUND, '模型配置不存在')
     }
-    // 知识库引用保护（40901）随知识库模块的 Mock 在后续阶段补充
+    const referencedByKb = db.knowledgeBases.some(
+      (kb) => kb.userId === auth.userId && kb.embeddingModelId === id,
+    )
+    if (referencedByKb) {
+      return fail(409, ERROR_CODES.CONFLICT, '模型配置正被知识库引用，无法删除')
+    }
     db.modelConfigs.splice(index, 1)
     writeMockDb(db)
     return ok<null>(null)
@@ -601,6 +607,9 @@ export const handlers = [
   // 工作流
   ...workflowHandlers,
 
-  // 运行、已发布工作流、知识库列表
+  // 运行、已发布工作流
   ...runHandlers,
+
+  // 知识库、文档、检索
+  ...knowledgeHandlers,
 ]

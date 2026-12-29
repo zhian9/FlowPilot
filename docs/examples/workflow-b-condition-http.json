@@ -1,0 +1,105 @@
+{
+  "schemaVersion": 1,
+  "nodes": [
+    {
+      "id": "start_1",
+      "type": "start",
+      "name": "开始",
+      "position": { "x": 0, "y": 160 },
+      "config": {
+        "inputs": [
+          { "name": "question", "type": "string", "required": true, "description": "请输入你的问题" }
+        ]
+      }
+    },
+    {
+      "id": "llm_1",
+      "type": "llm",
+      "name": "意图判断",
+      "position": { "x": 240, "y": 160 },
+      "config": {
+        "modelConfigId": 1,
+        "systemPrompt": "判断用户问题是否与“订单查询”有关。有关只回答“订单”，无关只回答“其他”，不要输出其他内容。",
+        "userPrompt": "{{ start_1.question }}",
+        "temperature": 0,
+        "maxTokens": 16
+      }
+    },
+    {
+      "id": "cond_1",
+      "type": "condition",
+      "name": "是否订单问题",
+      "position": { "x": 480, "y": 160 },
+      "config": {
+        "expression": {
+          "type": "group",
+          "logic": "and",
+          "conditions": [
+            { "type": "condition", "left": "{{ llm_1.text }}", "operator": "contains", "right": "订单" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "http_1",
+      "type": "http",
+      "name": "查询订单接口",
+      "position": { "x": 720, "y": 40 },
+      "timeoutMs": 15000,
+      "retry": { "maxAttempts": 2, "backoffMs": 500 },
+      "config": {
+        "method": "GET",
+        "url": "https://httpbin.org/anything",
+        "headers": [],
+        "query": [
+          { "key": "q", "value": "{{ start_1.question }}" }
+        ],
+        "bodyType": "none",
+        "failOnHttpError": true
+      }
+    },
+    {
+      "id": "llm_2",
+      "type": "llm",
+      "name": "通用回答",
+      "position": { "x": 720, "y": 280 },
+      "config": {
+        "modelConfigId": 1,
+        "systemPrompt": "你是一名乐于助人的客服助手，请简洁回答用户问题。",
+        "userPrompt": "{{ start_1.question }}",
+        "temperature": 0.7,
+        "maxTokens": 512
+      }
+    },
+    {
+      "id": "end_true",
+      "type": "end",
+      "name": "订单分支结束",
+      "position": { "x": 960, "y": 40 },
+      "config": {
+        "outputs": [
+          { "name": "answer", "value": "订单查询请求已发送：{{ http_1.body.url }}" }
+        ]
+      }
+    },
+    {
+      "id": "end_false",
+      "type": "end",
+      "name": "通用分支结束",
+      "position": { "x": 960, "y": 280 },
+      "config": {
+        "outputs": [
+          { "name": "answer", "value": "{{ llm_2.text }}" }
+        ]
+      }
+    }
+  ],
+  "edges": [
+    { "id": "e1", "source": "start_1", "sourceHandle": "out", "target": "llm_1", "targetHandle": "in" },
+    { "id": "e2", "source": "llm_1", "sourceHandle": "out", "target": "cond_1", "targetHandle": "in" },
+    { "id": "e3", "source": "cond_1", "sourceHandle": "true", "target": "http_1", "targetHandle": "in" },
+    { "id": "e4", "source": "cond_1", "sourceHandle": "false", "target": "llm_2", "targetHandle": "in" },
+    { "id": "e5", "source": "http_1", "sourceHandle": "out", "target": "end_true", "targetHandle": "in" },
+    { "id": "e6", "source": "llm_2", "sourceHandle": "out", "target": "end_false", "targetHandle": "in" }
+  ]
+}

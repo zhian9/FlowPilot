@@ -15,6 +15,7 @@
 | [api/README.md](./api/README.md) | API 约定、业务错误码、业务规则、SSE 事件、权限矩阵、前端消费约定、契约维护流程 |
 | [roadmap.md](./roadmap.md) | 开发阶段划分（P0～P7）：任务、测试方法、验收标准、里程碑与裁剪顺序 |
 | [risks.md](./risks.md) | 关键技术风险分析与应对、阶段检查点 |
+| [examples/](./examples/README.md) | 示例工作流 JSON（场景 A 知识库问答、场景 B 条件分支 + HTTP），均已通过后端校验器验证 |
 
 ## 架构决策记录（ADR）
 

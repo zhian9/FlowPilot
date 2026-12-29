@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "nodes": [
+    {
+      "id": "start_1",
+      "type": "start",
+      "name": "开始",
+      "position": { "x": 0, "y": 120 },
+      "config": {
+        "inputs": [
+          { "name": "question", "type": "string", "required": true, "description": "请输入你的问题" }
+        ]
+      }
+    },
+    {
+      "id": "kb_1",
+      "type": "knowledge",
+      "name": "检索售后政策",
+      "position": { "x": 240, "y": 120 },
+      "timeoutMs": 30000,
+      "retry": { "maxAttempts": 2, "backoffMs": 500 },
+      "config": {
+        "knowledgeBaseId": 1,
+        "query": "{{ start_1.question }}",
+        "topK": 4,
+        "scoreThreshold": 0
+      }
+    },
+    {
+      "id": "llm_1",
+      "type": "llm",
+      "name": "生成回答",
+      "position": { "x": 480, "y": 120 },
+      "timeoutMs": 60000,
+      "retry": { "maxAttempts": 2, "backoffMs": 1000 },
+      "config": {
+        "modelConfigId": 1,
+        "systemPrompt": "你是售后客服。只根据给定资料回答；资料中没有的内容请回答“暂无相关信息”。",
+        "userPrompt": "资料：\n{{ kb_1.context }}\n\n问题：{{ start_1.question }}",
+        "temperature": 0.3,
+        "maxTokens": 1024
+      }
+    },
+    {
+      "id": "end_1",
+      "type": "end",
+      "name": "结束",
+      "position": { "x": 720, "y": 120 },
+      "config": {
+        "outputs": [
+          { "name": "answer", "value": "{{ llm_1.text }}" }
+        ]
+      }
+    }
+  ],
+  "edges": [
+    { "id": "e1", "source": "start_1", "sourceHandle": "out", "target": "kb_1", "targetHandle": "in" },
+    { "id": "e2", "source": "kb_1", "sourceHandle": "out", "target": "llm_1", "targetHandle": "in" },
+    { "id": "e3", "source": "llm_1", "sourceHandle": "out", "target": "end_1", "targetHandle": "in" }
+  ]
+}

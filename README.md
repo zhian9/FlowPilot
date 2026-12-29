@@ -91,6 +91,35 @@ FlowPilot/
    cd web && pnpm install && pnpm dev
    ```
 
+### 不使用 Docker 的本地运行（Windows 原生服务）
+
+后端与 Web 本身不依赖 Docker，也可以用 Windows 原生方式准备 4 个中间件后直接本机运行：
+
+| 组件 | 端口 | Windows 原生方案 |
+| --- | --- | --- |
+| MySQL 8 | 3306 | MySQL Server 8.x（如 winget `Oracle.MySQL`）；建库 `flowpilot`（utf8mb4）与用户 `flowpilot` |
+| Redis 7 | 6379 | Memurai Developer（Redis 7 兼容，支持 Streams/XREADGROUP/XAUTOCLAIM；winget `Memurai.MemuraiDeveloper`）或任意 Redis 7 |
+| Qdrant | 6333 | 官方 Windows 二进制：GitHub release 的 `qdrant-x86_64-pc-windows-msvc.zip`，解压后在其目录运行 `qdrant.exe`（默认 6333 / 6334） |
+| MinIO | 9000 / 9001 | MinIO Windows 服务或二进制（如可获取）；根凭证自行设置，桶 `flowpilot-kb` 由后端启动时自动创建 |
+
+步骤：
+
+1. 确认 4 个服务在运行（MySQL/Memurai 为 Windows 服务，Qdrant 为 `qdrant.exe` 进程）。
+2. 准备 `backend/.env`：`cp backend/configs/.env.example backend/.env`，按实际服务修改 `MYSQL_DSN`、`REDIS_ADDR`、`QDRANT_URL`、`MINIO_ENDPOINT` / `MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY`，并填入 `JWT_SECRET` 与 `MODEL_CONFIG_ENC_KEY`。
+3. 初始化数据库并启动后端：
+
+   ```bash
+   make migrate        # 等价于 cd backend && go run ./cmd/migrate up（幂等）
+   make run-backend    # 默认 :8080
+   curl http://localhost:8080/readyz   # {"status":"ok","checks":{"mysql":"ok","redis":"ok","qdrant":"ok","minio":"ok"}}
+   ```
+
+4. 启动 Web 并连接真实后端（关闭 Mock）：
+
+   ```bash
+   cd web && VITE_USE_MOCK=false pnpm dev   # http://localhost:5173，/api 代理到 :8080
+   ```
+
 ### 容器化一键部署（可选）
 
 ```bash

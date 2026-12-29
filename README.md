@@ -4,7 +4,7 @@
 
 > 范围：第一版交付 **Web 端（后端 + Web）**；微信小程序暂缓到后续版本（`miniprogram/` 目录与相关 API 契约保留）。
 
-> 当前状态：后端 P0～P4 与 Web 前端（P0～P4 及收尾）已完成；已在 Windows 原生本地环境（MySQL 8 / Memurai（Redis 7 兼容）/ Qdrant / MinIO，无需 Docker）通过后端 `-tags=integration` 全量测试与真实后端 E2E 回归。Docker 容器化与 compose `app` profile（`make up-app`）已实际构建验证：6 个容器 healthy，Nginx 同源反代与 SSE 无缓冲正常。已使用 OpenCode Go（`provider=opencode_go`，对话 `deepseek-v4.1-flash` + 向量 `text-embedding-3-small` 1536 维）真实验证场景 A/B；取消、限流、40902 双窗口冲突、20MB 上传校验及每次运行的节点/运行生命周期日志均已完成验收。第二版已新增受限 Agent 自主工具调用节点（`agent`，支持 knowledge/http 工具）、`json_parse` 节点与 `human_approval` 人工审批节点（含审批 API 与 Web 审批页）；V2-R4 Code 节点正在开发。设计与契约见 `docs/`。
+> 当前状态：后端 P0～P4 与 Web 前端（P0～P4 及收尾）已完成；已在 Windows 原生本地环境（MySQL 8 / Memurai（Redis 7 兼容）/ Qdrant / MinIO，无需 Docker）通过后端 `-tags=integration` 全量测试与真实后端 E2E 回归。Docker 容器化与 compose `app` profile（`make up-app`）已实际构建验证：6 个容器 healthy，Nginx 同源反代与 SSE 无缓冲正常。已使用 OpenCode Go（`provider=opencode_go`，对话 `deepseek-v4.1-flash` + 向量 `text-embedding-3-small` 1536 维）真实验证场景 A/B；取消、限流、40902 双窗口冲突、20MB 上传校验及每次运行的节点/运行生命周期日志均已完成验收。第二版已新增受限 Agent 自主工具调用节点（`agent`，支持 knowledge/http 工具）、`json_parse` 节点、`human_approval` 人工审批节点（含审批 API 与 Web 审批页）与受限 `code` 节点（goja 沙箱）；正在进行质量收尾（迁移 CLI 安全化与真实后端 E2E 扩展）。设计与契约见 `docs/`。
 
 ## 核心特性（第一版）
 

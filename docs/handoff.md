@@ -19,9 +19,10 @@
 | V2-R1：Agent 自主工具调用节点（`agent`，knowledge/http 工具） | ✅ 完成并真实验收：后端 `053b155` / `d00052e`、前端 `569fa3e`；真实 OpenCode Go 实测 knowledge 与 http 工具调用（2 轮、toolCallCount≥1）、`AGENT_MAX_ITERATIONS`、校验错误码、Web 真实后端编辑/校验/调试均通过 |
 | V2-R2：JSON 解析节点（`json_parse`） | ✅ 完成并真实验收：后端 `6552ddb`、前端 `c8bc8ca`；真实栈验证合法/非法 JSON、空串、路径缺失/类型不符、非法 path/retry/非祖先校验、发布运行，Web 真实后端编辑/校验/调试通过 |
 | V2-R3：Human Approval 节点（审批流） | ✅ 完成并真实验收：后端 `5342e58`/`b85502d`、前端 `cba9ebb`；迁移 0006 实测 up/down/幂等 up，通过/拒绝/取消/超时/已发布跨用户权限/409/404 均验证，Web 审批页与运行内审批卡片真实后端 smoke 通过 |
-| V2-R4：Code 节点（受限 JavaScript 执行） | 🚧 契约已定义（`workflow-engine.md` 4.10、ADR-0009、`requirements.md` 9.4），已派发后端/前端 Agent |
+| V2-R4：Code 节点（受限 JavaScript 执行） | ✅ 完成并真实验收：后端 `1abd524`（goja 锁定兼容 Go 1.24 版本）、前端 `297e604`；真实栈验证转换输出、原始类型 input、发布运行、宿主机能力隔离/动态代码拦截、语法/运行/非 JSON 返回值 `CODE_EXECUTION_FAILED`、死循环 `NODE_TIMEOUT`（1.8s）与取消中断（250ms），Web 真实后端编辑/校验/调试通过 |
+| V2-R5：质量收尾（迁移 CLI 安全化 + V2 真实后端 E2E 扩展） | 🚧 已派发后端/前端 Agent |
 
-最近提交：`b85502d backend: 实现人工审批 API、持久化协调器并注册执行器`、`5342e58 backend: 定义 human_approval 节点、迁移与受控等待执行器`、`cba9ebb web: 新增 V2-R3 人工审批节点与审批页面`、`ca7abb8 docs: 验收 V2-R2 并定义 V2-R3 契约`、`6552ddb backend: 新增 json_parse JSON 解析节点`、`c8bc8ca web: 新增 V2-R2 JSON 解析节点`。
+最近提交：`1abd524 backend: 新增 code 节点受限 JavaScript 沙箱执行器`、`297e604 web: 新增 V2-R4 受限代码执行节点`、`2392aa6 docs: 验收 V2-R3 并定义 V2-R4 契约`、`b85502d backend: 实现人工审批 API/持久化协调器`、`5342e58 backend: 定义 human_approval 节点、迁移与执行器`、`cba9ebb web: 新增 V2-R3 人工审批节点与审批页面`。
 
 ## 2. 待办清单（按优先级）
 
@@ -33,8 +34,9 @@
 5. **V2-R1 已完成并推送**（Agent 节点）：真实栈验收覆盖 knowledge/http 工具、每轮模型与工具日志、SSE 事件、OpenCode Go 请求头、校验器归属/unknown node type、Web 编辑器真实后端 smoke；`human_approval`/`code` 仍以 `UNKNOWN_NODE_TYPE` 拒绝。
 6. **V2-R2 已完成并推送**（`json_parse` 节点）：真实栈与 Web 真实后端 smoke 通过；`human_approval`/`code` 仍以 `UNKNOWN_NODE_TYPE` 拒绝。
 7. **V2-R3 已完成并推送**（Human Approval 节点 + 审批流）：迁移 0006 已在实际 MySQL 验证 down/up/幂等 up；真实栈验证通过/拒绝/取消/超时（pending→canceled）、已发布运行由触发者审批、非触发者/工作流所有者越权 404、重复决定 409；Web 审批页与运行详情审批卡片（通过/拒绝+意见）真实后端 smoke 通过。
-8. **V2-R4 进行中**（Code 节点，受限 JavaScript 沙箱）：契约见 `workflow-engine.md` 4.10、ADR-0009、`requirements.md` 9.4，已向两个 Agent 派发任务。
-9. 本轮验收未重跑需要本机中间件的 `go test -tags=integration ./...`（Docker 中间件映射端口与默认 3306/6379 不同）；按需可在原生/默认端口环境补跑。单元与竞态测试、真实栈与 E2E 均已通过。
+8. **V2-R4 已完成并推送**（Code 节点）：真实栈验证普通/原始类型输入、发布运行、沙箱隔离（宿主机能力 undefined、eval/Function/constructor 拦截）、各类 `CODE_EXECUTION_FAILED`、死循环超时与取消中断；Web 真实后端 UI smoke 通过。
+9. **V2-R5 进行中**（质量收尾）：后端 Agent 改进 `cmd/migrate`（`down [steps]` 默认只回滚 1 步，避免误清库）；前端 Agent 为 `json_parse` / `human_approval` / `code` 补充真实后端 E2E。
+10. 本轮验收未重跑需要本机中间件的 `go test -tags=integration ./...`（Docker 中间件映射端口与默认 3306/6379 不同）；按需可在原生/默认端口环境补跑。单元与竞态测试、真实栈与 E2E 均已通过。
 
 ## 3. 机器 1（已跑通的参考环境，Windows 11）
 

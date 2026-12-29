@@ -425,9 +425,9 @@ function handleRunEvents() {
         advanceAndPublish(db, run)
         writeMockDb(db)
 
-        writeMessage('run.snapshot', toRunDetail(run))
+        writeMessage('run.snapshot', toRunDetail(run), 0)
         if (isTerminalRunStatus(run.status)) {
-          writeMessage('run.finished', runFinishedEventData(run))
+          // 契约（docs/api/README.md 第 5 节）：连接建立时运行已终态只发送 run.snapshot（id: 0）后直接关闭
           closeStream()
           return
         }

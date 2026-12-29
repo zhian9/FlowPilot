@@ -393,7 +393,8 @@ export function buildRunPlan(args: BuildRunPlanArgs): BuildRunPlanResult {
           kind: 'exec',
           nodeId: node.id,
           ok: true,
-          input: cloneJson(args.rawInput),
+          // start 节点 input 记录归一化输入（与 workflow_runs.input 相同，workflow-engine.md 7.3）
+          input: cloneJson(args.validatedInput),
           output: cloneJson(args.validatedInput),
         })
         progressed = true

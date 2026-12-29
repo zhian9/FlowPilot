@@ -26,6 +26,7 @@ import { EditorToolbar } from './EditorToolbar'
 import { FlowCanvas } from './FlowCanvas'
 import { NodeConfigPanel } from './NodeConfigPanel'
 import { NodePalette } from './NodePalette'
+import { PublishDialog } from './PublishDialog'
 import { useEditorStore } from './store'
 import { useAutosave } from './useAutosave'
 import { ValidationPanel, type ValidationRow } from './ValidationPanel'
@@ -46,6 +47,11 @@ export function EditorWorkspace({ workflow }: EditorWorkspaceProps) {
   const [bottomPanel, setBottomPanel] = useState<'none' | 'validation' | 'debug'>('none')
   const [validating, setValidating] = useState(false)
   const [reloading, setReloading] = useState(false)
+  const [publishOpen, setPublishOpen] = useState(false)
+  const [publishing, setPublishing] = useState(false)
+  const [publishError, setPublishError] = useState<string | null>(null)
+  const [changelog, setChangelog] = useState('')
+  const [publishedVersion, setPublishedVersion] = useState<number | null>(workflow.publishedVersion)
 
   const saveState = useEditorStore((state) => state.saveState)
   const saveError = useEditorStore((state) => state.saveError)
@@ -184,6 +190,38 @@ export function EditorWorkspace({ workflow }: EditorWorkspaceProps) {
     setBottomPanel((current) => (current === 'debug' ? 'none' : current))
   }, [])
 
+  const handleConfirmPublish = useCallback(async () => {
+    if (publishing) return
+    setPublishing(true)
+    setPublishError(null)
+    try {
+      const saved = await ensureSaved()
+      if (!saved) {
+        setPublishError('草稿保存失败或存在修订冲突，请先处理后再发布')
+        return
+      }
+      const trimmedChangelog = changelog.trim()
+      const result = await workflowsApi.publish(workflowId, {
+        ...(trimmedChangelog ? { changelog: trimmedChangelog } : {}),
+      })
+      setPublishedVersion(result.version)
+      setPublishOpen(false)
+      setChangelog('')
+      toast.success(`已发布 v${result.version}`)
+    } catch (error) {
+      if (isApiError(error) && error.code === ERROR_CODES.WORKFLOW_INVALID) {
+        useEditorStore.getState().applyErrors(extractValidationErrors(error.data))
+        setPublishOpen(false)
+        setBottomPanel('validation')
+        toast.error(error.message)
+      } else {
+        setPublishError(getErrorMessage(error, '发布失败，请稍后重试'))
+      }
+    } finally {
+      setPublishing(false)
+    }
+  }, [changelog, ensureSaved, publishing, workflowId])
+
   const hasUnsavedChanges = useCallback(() => {
     const state = useEditorStore.getState()
     return state.dirty || state.saveState === 'saving'
@@ -271,7 +309,7 @@ export function EditorWorkspace({ workflow }: EditorWorkspaceProps) {
     <div className="flex h-screen min-w-[1100px] flex-col overflow-hidden bg-background">
       <EditorToolbar
         workflowName={workflow.name}
-        workflowStatus={workflow.status}
+        workflowStatus={publishedVersion !== null ? 'published' : workflow.status}
         onBack={handleBack}
         onSave={handleManualSave}
         onValidate={() => void handleValidate()}
@@ -282,6 +320,11 @@ export function EditorWorkspace({ workflow }: EditorWorkspaceProps) {
         }
         debugOpen={bottomPanel === 'debug'}
         onToggleDebug={handleToggleDebug}
+        onPublish={() => {
+          setPublishError(null)
+          setPublishOpen(true)
+        }}
+        publishing={publishing}
       />
 
       {saveState === 'conflict' ? (
@@ -321,6 +364,19 @@ export function EditorWorkspace({ workflow }: EditorWorkspaceProps) {
         </div>
       ) : null}
 
+      <PublishDialog
+        open={publishOpen}
+        onOpenChange={(next) => {
+          if (!publishing) setPublishOpen(next)
+        }}
+        changelog={changelog}
+        onChangelogChange={setChangelog}
+        publishing={publishing}
+        error={publishError}
+        currentVersion={publishedVersion}
+        onConfirm={() => void handleConfirmPublish()}
+      />
+
       <div className="flex min-h-0 flex-1">
         <aside className="w-56 shrink-0 overflow-y-auto border-r bg-muted/20" aria-label="节点面板">
           <NodePalette onAdd={handlePaletteAdd} />
@@ -353,7 +409,13 @@ export function EditorWorkspace({ workflow }: EditorWorkspaceProps) {
           className="w-[340px] shrink-0 overflow-y-auto border-l bg-background"
           aria-label="节点配置面板"
         >
-          <NodeConfigPanel workflow={workflow} />
+          <NodeConfigPanel
+            workflow={
+              publishedVersion !== null
+                ? { ...workflow, status: 'published', publishedVersion }
+                : workflow
+            }
+          />
         </aside>
       </div>
     </div>

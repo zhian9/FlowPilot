@@ -7,7 +7,12 @@ import { IS_MOCK_ENABLED } from './lib/env'
 
 async function enableMocking(): Promise<void> {
   if (!IS_MOCK_ENABLED) return
-  const { worker } = await import('./mocks/browser')
+  // 将 msw 运行时与 Mock 处理器分开加载，生产构建中各自成为独立 chunk（且仅在 Mock 开启时下载）
+  const [{ setupWorker }, { handlers }] = await Promise.all([
+    import('msw/browser'),
+    import('./mocks/handlers'),
+  ])
+  const worker = setupWorker(...handlers)
   await worker.start({
     serviceWorker: { url: '/mockServiceWorker.js' },
     onUnhandledRequest: 'bypass',

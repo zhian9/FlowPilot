@@ -1,4 +1,4 @@
-import { ArrowLeft, Loader2, Play, Save, ShieldCheck } from 'lucide-react'
+import { ArrowLeft, Loader2, Play, Save, Send, ShieldCheck } from 'lucide-react'
 
 import type { WorkflowStatus } from '@/api'
 import { Badge } from '@/components/ui/badge'
@@ -18,6 +18,8 @@ interface EditorToolbarProps {
   onToggleValidationPanel: () => void
   debugOpen: boolean
   onToggleDebug: () => void
+  onPublish: () => void
+  publishing?: boolean
 }
 
 function SaveStatusIndicator() {
@@ -64,7 +66,7 @@ function SaveStatusIndicator() {
   )
 }
 
-/** 编辑器顶部工具栏：返回、工作流名称、保存状态、修订号、校验结果开关、校验、保存。 */
+/** 编辑器顶部工具栏：返回、工作流名称、保存状态、修订号、调试、校验结果、校验、保存、发布。 */
 export function EditorToolbar({
   workflowName,
   workflowStatus,
@@ -76,6 +78,8 @@ export function EditorToolbar({
   onToggleValidationPanel,
   debugOpen,
   onToggleDebug,
+  onPublish,
+  publishing = false,
 }: EditorToolbarProps) {
   const revision = useEditorStore((state) => state.revision)
   const saveState = useEditorStore((state) => state.saveState)
@@ -156,6 +160,7 @@ export function EditorToolbar({
         </Button>
         <Button
           type="button"
+          variant="outline"
           size="sm"
           onClick={onSave}
           disabled={saveState === 'saving' || saveState === 'conflict'}
@@ -165,6 +170,17 @@ export function EditorToolbar({
         >
           {saveState === 'saving' ? <Loader2 className="animate-spin" /> : <Save />}
           保存
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          onClick={onPublish}
+          disabled={publishing}
+          title="发布工作流"
+          data-testid="editor-publish"
+        >
+          <Send />
+          发布
         </Button>
       </div>
     </header>

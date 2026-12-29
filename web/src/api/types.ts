@@ -22,8 +22,9 @@ export interface Envelope<T> {
 export interface ErrorEnvelope {
   code: number
   message: string
+  /** 结构化错误详情（可选；OpenAPI 中为 nullable） */
   data?: unknown
-  requestId?: string
+  requestId: string
 }
 
 /** 业务错误码（docs/api/README.md 2.1）。 */
@@ -398,8 +399,8 @@ export interface NodeRun {
 export interface RunDetail extends RunSummary {
   workflowVersionId: number | null
   input: Record<string, unknown>
-  /** 运行输出（第一个成功 end 节点的输出对象） */
-  output?: Record<string, unknown> | null
+  /** 运行输出（第一个成功 end 节点的输出对象）；未成功/无输出时为 null（契约中为必填可空字段） */
+  output: Record<string, unknown> | null
   /** 按 startedAt 升序、nodeId 字典序，未开始的排在最后 */
   nodeRuns: NodeRun[]
 }

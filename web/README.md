@@ -45,6 +45,7 @@ pnpm dev          # http://localhost:5173
 | `pnpm preview` | 预览生产构建产物 |
 | `pnpm test` | 运行 Vitest 单元测试（一次） |
 | `pnpm test:watch` | 运行 Vitest 单元测试（监听模式） |
+| `pnpm test:e2e` | 运行 Playwright E2E 冒烟（自动启动 dev server，`VITE_USE_MOCK=true` 走 MSW Mock） |
 
 质量门禁：`pnpm typecheck`、`pnpm build`、`pnpm test` 必须通过。
 
@@ -83,8 +84,7 @@ web/
 │   │   ├── run-simulator.ts      # Mock 运行模拟器（执行计划、按时间推进、模板/条件求值、事件生成）
 │   │   ├── runEvents.ts          # Mock 运行事件总线（SSE 订阅/广播）
 │   │   ├── knowledgeHandlers.ts  # 知识库 CRUD、文档上传/文本/详情/删除/重新处理、检索测试（含处理流水线模拟）
-│   │   ├── utils.ts              # 信封、Mock Token、鉴权、序列化
-│   │   └── browser.ts
+│   │   └── utils.ts              # 信封、Mock Token、鉴权、序列化
 │   ├── stores/auth.ts            # 登录态（Zustand）
 │   ├── router/                   # 路由表与守卫（ProtectedRoute / GuestRoute）
 │   ├── layouts/                  # AppLayout（侧边导航 + 顶栏）、AuthLayout
@@ -106,7 +106,8 @@ web/
 ├── components.json               # shadcn/ui 配置
 ├── tailwind.config.ts / postcss.config.js
 ├── tsconfig.json / tsconfig.node.json
-├── vite.config.ts / vitest.config.ts
+├── e2e/                          # Playwright E2E 冒烟（specs、helpers.ts、fixtures/）
+├── vite.config.ts / vitest.config.ts / playwright.config.ts
 └── package.json
 ```
 
@@ -179,6 +180,7 @@ web/
 - 连线规则（`definition/connection.ts`，前端即时校验）：禁止自环、禁止连入 `start`、禁止从 `end` 连出、handle 必须匹配（`out` / `true` / `false` → `in`）、禁止重复 `(source, sourceHandle, target)`、条件节点每个分支只能连一条出边、边数上限 200。违反时 toast 提示且不写入边。
 - 删除：选中节点/边后按 Delete / Backspace，或在右侧面板点击删除按钮；删除节点同时删除关联边。
 - 右侧配置面板（P2 占位）：选中节点可编辑名称（≤50）并查看节点 ID、校验错误与配置 JSON 预览；选中边可查看端点并删除；未选中时显示工作流信息、节点/连线数量与操作提示。各类型详细配置表单在 P3 补全。
+- 工具栏：返回、工作流名称与状态、修订号、保存状态、调试、校验结果、校验、保存、发布。发布按钮打开 `PublishDialog`（可选变更说明 ≤500）：先自动保存草稿，再调用 `POST /workflows/{id}/publish`；成功 toast「已发布 v{n}」并更新状态徽标；`40002` 把 `data.errors` 映射到画布并切到校验面板；草稿冲突或保存失败时阻断发布并提示（`ensureSaved`）。
 - 保存（`PUT /workflows/{id}/draft`）：任何修改后 2 秒防抖自动保存（静默）；手动保存（按钮 / Ctrl+S）带 toast 并展示校验结果；保存携带当前 `revision`，成功后更新 `revision` 与归一化校验结果。`40902` 时进入冲突状态：停止自动保存、禁用保存按钮、显示冲突横幅，用户可选择「重新加载服务端草稿」（放弃本地修改）——不会强制覆盖服务端草稿。离开页面（返回按钮 / 刷新 / 关闭）在存在未保存修改时二次确认。
 - 校验（`POST /workflows/{id}/validate`）：对当前画布（未保存内容也可校验）；结果面板列出 `code / message / 节点或边 / 全局`，点击错误可选中并居中定位节点（或边的两端节点）；错误节点在画布上红色描边并显示警示图标；保存响应中的 `validation` 与 `40002` 的 `data.errors` 同样映射到画布。
 - 纯函数与单元测试：`definition/defaults.ts`（默认定义/默认配置/ID 生成）、`convert.ts`、`validation.ts`、`connection.ts` 均有 Vitest 测试（共 40+ 用例，含往返转换、未知字段保留、多 end、条件分支边、位置缺省、错误映射与连线规则）。
@@ -233,6 +235,41 @@ web/
   - 检索测试：query（1～1000，必填）、topK（1～10，默认 4）、scoreThreshold（0～1，默认 0）→ `POST /knowledge-bases/{id}/search`；展示命中数与 latencyMs、每个片段的 `documentName#chunkIndex`、score 与内容；无命中/阈值过滤后为空显示空态；50301 等错误内联展示。
 - 编辑器衔接：knowledge 节点配置的下拉在节点表单挂载（选中节点）时重新拉取最新知识库列表，并提供「刷新列表」按钮；模型配置页删除被知识库引用的配置时内联展示后端 40901 message。
 - 单元测试：`features/knowledge/utils.test.ts`（上传扩展名/大小/空文件校验、humanFileSize、切分参数校验、轮询间隔与 5 分钟超时、状态签名）。当前共 12 个测试文件 92 个用例。
+
+## 路由级懒加载与构建体积
+
+- `src/router/index.tsx` 对每个路由页面使用 `React.lazy` + `Suspense` 拆分为独立 chunk（加载中显示统一的「加载中…」占位）：
+  编辑器（React Flow + 表单 + 调试面板）、知识库、模型配置、运行记录、已发布等页面按访问按需下载，登录页与主框架保持轻量。
+- `src/main.tsx` 启用 Mock 时分别动态加载 `msw/browser` 与 `./mocks/handlers`，Mock 相关代码只在 `VITE_USE_MOCK` 开启时下载，且各自成为独立 chunk。
+- `pnpm run build` 不再出现单 chunk > 500KB 的体积提示：最大 chunk 为入口（含 React / 路由 / axios / zustand，约 470KB minified），编辑器约 323KB，Mock 相关 chunk 约 87KB + 84KB。
+
+## E2E 冒烟（Playwright）
+
+```bash
+cd web
+pnpm install
+pnpm exec playwright install chromium   # 首次需要下载 Playwright 自带的 Chromium
+pnpm test:e2e                           # 自动启动 Vite（127.0.0.1:5173，VITE_USE_MOCK=true）并运行 e2e/
+```
+
+- 也可使用本机已安装的 Chrome：`PLAYWRIGHT_CHANNEL=chrome pnpm test:e2e`（无需下载 Chromium）。
+- 配置见 `playwright.config.ts`：`webServer` 自动启动 `pnpm dev --host 127.0.0.1 --port 5173 --strictPort` 并注入 `VITE_USE_MOCK=true`；单 worker 顺序执行；每个用例使用独立浏览器上下文（localStorage 隔离 → Mock 数据按用例隔离）；失败时保留 trace / 截图（`test-results/` 已忽略）。
+- 用例（`e2e/`）：
+  - `auth.spec.ts`：注册 → 自动登录 → 退出 → 错误密码提示 → 新账号登录 → 重复用户名提示；
+  - `models.spec.ts`：创建 chat + embedding 模型配置、掩码展示与明文不出现在页面、连通性测试、类型筛选；
+  - `knowledge.spec.ts`：创建知识库（选择 embedding 模型）→ 上传 .md → 轮询到 ready → 检索测试命中（片段/分数/来源）→ 删除文档；
+  - `workflow-editor.spec.ts`：创建工作流 → 编辑器添加并配置 llm / condition / http / end 节点 → 删除默认边并连线（start→llm→condition；true→http→end_1；false→llm_2→end_false）→ 校验通过 → 调试运行（SSE/降级轮询）观察节点状态变化与 skipped、查看节点输出与运行输出 → 保存 → 发布 v1 → 已发布页运行并看到结果 → 运行记录列表与详情（节点、输出、日志）；
+  - `guards.spec.ts`：未登录访问 `/workflows` 重定向到 `/login`；新用户访问他人运行详情/编辑器返回 40401 错误页、运行记录为空。
+- 辅助方法在 `e2e/helpers.ts`（登录/注册/退出、Mock API 调用、节点 ID 枚举、拖拽连线等）；连线拖拽会先朝目标方向移动再落点，避免触发 React Flow 的 `autoPanOnConnect` 导致坐标偏移。
+
+## 契约一致性自查（对应 docs/api/openapi.yaml、docs/workflow-engine.md）
+
+- `src/api/types.ts` 已逐项核对：所有组件 Schema 的字段名、类型、枚举值、可空性、必填/可选性与 `openapi.yaml` 一致；`WorkflowInvalidData` / 校验错误、SSE 事件 data（README 第 5 节）与通知接口字段一致；错误码常量与 README 2.1 一致。
+- 最近一次文档修订（ee24ecb）已同步到前端行为：
+  - `start` 节点 `node_runs.input` 记录归一化输入（与 `workflow_runs.input` 相同）——Mock 模拟器已按此输出；
+  - SSE 连接时运行已处于终态只发送 `run.snapshot`（`id: 0`）后关闭、不再补发 `run.finished`——Mock SSE 处理器已按此实现，`useRunStream` 收到终态 snapshot 直接收尾，不依赖 `run.finished`。
+- 自查中修正的两处 TS 类型宽松问题：`RunDetail.output` 由可选改为必填可空（`Record<string, unknown> | null`）；`ErrorEnvelope.requestId` 由可选改为必填（与 Envelope 一致）。
+- `features/workflow/definition/types.ts` 与 `constants.ts` 已逐项核对 `workflow-engine.md` 第 2～8、10 节：6 种节点类型、各类型 config 字段与可选性、retry 仅 llm/http/knowledge、handle（in / out / true / false）、默认超时、条件运算符 14 种（is_empty / is_not_empty 无右值）、模板路径语法、29 个校验错误码、14 个运行时错误码与全部限制常量一致；`end.outputs` 引用按支配（dominance，e63c4ae）规则实现（`definition/dominance.ts`）。
 
 ## 变更约定
 

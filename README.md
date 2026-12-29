@@ -49,6 +49,8 @@ FlowPilot/
 | [docs/adr/](./docs/adr/) | 架构决策记录（ADR-0001 ~ 0006） |
 | [docs/roadmap.md](./docs/roadmap.md) | 开发阶段划分（P0～P7，16 周）与验收标准 |
 | [docs/risks.md](./docs/risks.md) | 关键技术风险与应对 |
+| [docs/examples/](./docs/examples/README.md) | 示例工作流 JSON 与样例知识库文档 |
+| [docs/demo-walkthrough.md](./docs/demo-walkthrough.md) | 演示手册（场景 A/B/C 操作步骤） |
 
 ## 快速开始
 

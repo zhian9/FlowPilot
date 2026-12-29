@@ -16,6 +16,7 @@
 | [roadmap.md](./roadmap.md) | 开发阶段划分（P0～P7）：任务、测试方法、验收标准、里程碑与裁剪顺序 |
 | [risks.md](./risks.md) | 关键技术风险分析与应对、阶段检查点 |
 | [examples/](./examples/README.md) | 示例工作流 JSON（场景 A 知识库问答、场景 B 条件分支 + HTTP），均已通过后端校验器验证 |
+| [demo-walkthrough.md](./demo-walkthrough.md) | 演示手册：场景 A/B/C 的操作步骤与核对方法 |
 
 ## 架构决策记录（ADR）
 

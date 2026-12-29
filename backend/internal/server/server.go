@@ -33,6 +33,9 @@ type Deps struct {
 	ReadyChecks        []ReadyCheck
 	// CheckTimeout bounds each readiness probe. Defaults to 3s.
 	CheckTimeout time.Duration
+	// RegisterAPIRoutes mounts business routes on the /api/v1 group. It is
+	// nil in tests that only exercise health endpoints.
+	RegisterAPIRoutes func(api *gin.RouterGroup)
 }
 
 // HealthStatus is the body of GET /healthz (no envelope).
@@ -74,8 +77,13 @@ func NewRouter(deps Deps) *gin.Engine {
 	})
 	r.GET("/readyz", readyzHandler(deps.ReadyChecks, checkTimeout))
 
-	// Business routes are mounted under /api/v1 in later phases.
-	_ = r.Group("/api/v1")
+	// Business routes are mounted under /api/v1 by the owning modules.
+	// JSON request bodies are capped at 1MB per docs/api/README.md.
+	api := r.Group("/api/v1")
+	api.Use(middleware.JSONBodyLimit(1 << 20))
+	if deps.RegisterAPIRoutes != nil {
+		deps.RegisterAPIRoutes(api)
+	}
 	return r
 }
 

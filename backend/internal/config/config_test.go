@@ -75,6 +75,12 @@ func TestLoadFromDefaults(t *testing.T) {
 	if cfg.HTTPNodeAllowPrivate {
 		t.Error("HTTPNodeAllowPrivate = true, want false")
 	}
+	if cfg.RateLimit.LoginMaxAttempts != 5 || cfg.RateLimit.LoginWindow != 5*time.Minute {
+		t.Errorf("RateLimit login = %+v, want 5 attempts / 5m", cfg.RateLimit)
+	}
+	if cfg.RateLimit.MaxConcurrentRuns != 2 || cfg.RateLimit.DailyRuns != 200 {
+		t.Errorf("RateLimit runs = %+v, want 2 concurrent / 200 daily", cfg.RateLimit)
+	}
 	if len(cfg.CORSAllowedOrigins) != 1 || cfg.CORSAllowedOrigins[0] != "http://localhost:5173" {
 		t.Errorf("CORSAllowedOrigins = %v", cfg.CORSAllowedOrigins)
 	}
@@ -102,6 +108,10 @@ func TestLoadFromCustomValues(t *testing.T) {
 	env["DOC_WORKERS"] = "1"
 	env["HTTP_NODE_ALLOW_PRIVATE"] = "true"
 	env["CORS_ALLOWED_ORIGINS"] = "https://app.example.com, https://app.example.com, http://localhost:5173"
+	env["RATE_LIMIT_LOGIN_MAX_ATTEMPTS"] = "10"
+	env["RATE_LIMIT_LOGIN_WINDOW"] = "10m"
+	env["RATE_LIMIT_MAX_CONCURRENT_RUNS"] = "3"
+	env["RATE_LIMIT_DAILY_RUNS"] = "500"
 
 	cfg, err := LoadFrom(envFunc(env))
 	if err != nil {
@@ -131,6 +141,12 @@ func TestLoadFromCustomValues(t *testing.T) {
 	}
 	if cfg.DocWorkers != 1 || !cfg.HTTPNodeAllowPrivate {
 		t.Errorf("DocWorkers=%d HTTPNodeAllowPrivate=%v", cfg.DocWorkers, cfg.HTTPNodeAllowPrivate)
+	}
+	if cfg.RateLimit.LoginMaxAttempts != 10 || cfg.RateLimit.LoginWindow != 10*time.Minute {
+		t.Errorf("RateLimit.Login = %d/%v", cfg.RateLimit.LoginMaxAttempts, cfg.RateLimit.LoginWindow)
+	}
+	if cfg.RateLimit.MaxConcurrentRuns != 3 || cfg.RateLimit.DailyRuns != 500 {
+		t.Errorf("RateLimit runs = %+v", cfg.RateLimit)
 	}
 	wantOrigins := []string{"https://app.example.com", "http://localhost:5173"}
 	if len(cfg.CORSAllowedOrigins) != len(wantOrigins) {
@@ -180,6 +196,10 @@ func TestLoadFromInvalid(t *testing.T) {
 		{name: "invalid doc workers", mutate: func(e map[string]string) { e["DOC_WORKERS"] = "99" }, wantErr: "DOC_WORKERS must be between"},
 		{name: "invalid http allow private", mutate: func(e map[string]string) { e["HTTP_NODE_ALLOW_PRIVATE"] = "yes" }, wantErr: "HTTP_NODE_ALLOW_PRIVATE must be true or false"},
 		{name: "half configured wechat", mutate: func(e map[string]string) { e["WECHAT_APPID"] = "wx123" }, wantErr: "WECHAT_APPID and WECHAT_SECRET must be set together"},
+		{name: "invalid login max attempts", mutate: func(e map[string]string) { e["RATE_LIMIT_LOGIN_MAX_ATTEMPTS"] = "0" }, wantErr: "RATE_LIMIT_LOGIN_MAX_ATTEMPTS must be between 1 and 100"},
+		{name: "invalid login window", mutate: func(e map[string]string) { e["RATE_LIMIT_LOGIN_WINDOW"] = "-1m" }, wantErr: "RATE_LIMIT_LOGIN_WINDOW must be positive"},
+		{name: "invalid max concurrent runs", mutate: func(e map[string]string) { e["RATE_LIMIT_MAX_CONCURRENT_RUNS"] = "abc" }, wantErr: "RATE_LIMIT_MAX_CONCURRENT_RUNS must be an integer"},
+		{name: "invalid daily runs", mutate: func(e map[string]string) { e["RATE_LIMIT_DAILY_RUNS"] = "0" }, wantErr: "RATE_LIMIT_DAILY_RUNS must be between 1 and 1000000"},
 		{name: "invalid cors origin", mutate: func(e map[string]string) { e["CORS_ALLOWED_ORIGINS"] = "not-a-url" }, wantErr: "CORS_ALLOWED_ORIGINS is invalid"},
 		{name: "cors origin with path", mutate: func(e map[string]string) { e["CORS_ALLOWED_ORIGINS"] = "http://localhost:5173/app" }, wantErr: "CORS_ALLOWED_ORIGINS is invalid"},
 		{name: "cors only separators", mutate: func(e map[string]string) { e["CORS_ALLOWED_ORIGINS"] = " , " }, wantErr: "CORS_ALLOWED_ORIGINS is invalid"},

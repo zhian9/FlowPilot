@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"time"
 
+	mysqlDriver "github.com/go-sql-driver/mysql"
 	gormmysql "gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
@@ -71,6 +72,13 @@ func Close(db *gorm.DB) error {
 		return fmt.Errorf("close mysql: %w", err)
 	}
 	return nil
+}
+
+// IsDuplicateKey reports whether err is a MySQL duplicate-key (1062) error,
+// typically caused by a unique index violation.
+func IsDuplicateKey(err error) bool {
+	var mysqlErr *mysqlDriver.MySQLError
+	return errors.As(err, &mysqlErr) && mysqlErr.Number == 1062
 }
 
 // gormLogger adapts GORM logging to slog. SQL text and bound parameters are

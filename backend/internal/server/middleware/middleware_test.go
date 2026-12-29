@@ -223,4 +223,54 @@ func TestCORS(t *testing.T) {
 	})
 }
 
+func TestJSONBodyLimit(t *testing.T) {
+	t.Parallel()
+	newRouter := func(limit int64) *gin.Engine {
+		r := gin.New()
+		r.Use(JSONBodyLimit(limit))
+		r.POST("/x", func(c *gin.Context) {
+			_, err := io.ReadAll(c.Request.Body)
+			if err != nil {
+				c.String(http.StatusRequestEntityTooLarge, "too large")
+				return
+			}
+			c.Status(http.StatusOK)
+		})
+		return r
+	}
+
+	t.Run("json within limit", func(t *testing.T) {
+		t.Parallel()
+		req := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(`{"a":1}`))
+		req.Header.Set("Content-Type", "application/json; charset=utf-8")
+		w := httptest.NewRecorder()
+		newRouter(64).ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Errorf("status = %d, want 200", w.Code)
+		}
+	})
+
+	t.Run("json over limit", func(t *testing.T) {
+		t.Parallel()
+		req := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(strings.Repeat("a", 100)))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		newRouter(64).ServeHTTP(w, req)
+		if w.Code == http.StatusOK {
+			t.Errorf("status = %d, want rejection for oversize JSON body", w.Code)
+		}
+	})
+
+	t.Run("multipart not limited", func(t *testing.T) {
+		t.Parallel()
+		req := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(strings.Repeat("a", 100)))
+		req.Header.Set("Content-Type", "multipart/form-data; boundary=x")
+		w := httptest.NewRecorder()
+		newRouter(64).ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Errorf("status = %d, want 200 (multipart left to route limits)", w.Code)
+		}
+	})
+}
+
 func discardMiddleware(c *gin.Context) { c.Next() }

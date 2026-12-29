@@ -38,6 +38,7 @@ type Config struct {
 	ModelConfigEncKey    []byte
 	Wechat               WechatConfig
 	Engine               EngineConfig
+	RateLimit            RateLimitConfig
 	DocWorkers           int
 	HTTPNodeAllowPrivate bool
 	CORSAllowedOrigins   []string
@@ -76,6 +77,14 @@ type EngineConfig struct {
 	Workers        int
 	RunParallelism int
 	RunTimeout     time.Duration
+}
+
+// RateLimitConfig holds request rate limit settings.
+type RateLimitConfig struct {
+	LoginMaxAttempts  int
+	LoginWindow       time.Duration
+	MaxConcurrentRuns int
+	DailyRuns         int
 }
 
 // Load reads configuration from the process environment.
@@ -209,6 +218,12 @@ func LoadFrom(getenv func(string) string) (Config, error) {
 
 	cfg.DocWorkers = parseInt(&errs, "DOC_WORKERS", trimmed("DOC_WORKERS"), 2, 1, 32)
 	cfg.HTTPNodeAllowPrivate = parseBool(&errs, "HTTP_NODE_ALLOW_PRIVATE", trimmed("HTTP_NODE_ALLOW_PRIVATE"), false)
+
+	// Rate limits.
+	cfg.RateLimit.LoginMaxAttempts = parseInt(&errs, "RATE_LIMIT_LOGIN_MAX_ATTEMPTS", trimmed("RATE_LIMIT_LOGIN_MAX_ATTEMPTS"), 5, 1, 100)
+	cfg.RateLimit.LoginWindow = parseDuration(&errs, "RATE_LIMIT_LOGIN_WINDOW", trimmed("RATE_LIMIT_LOGIN_WINDOW"), 5*time.Minute)
+	cfg.RateLimit.MaxConcurrentRuns = parseInt(&errs, "RATE_LIMIT_MAX_CONCURRENT_RUNS", trimmed("RATE_LIMIT_MAX_CONCURRENT_RUNS"), 2, 1, 1000)
+	cfg.RateLimit.DailyRuns = parseInt(&errs, "RATE_LIMIT_DAILY_RUNS", trimmed("RATE_LIMIT_DAILY_RUNS"), 200, 1, 1000000)
 
 	// CORS.
 	corsRaw := trimmed("CORS_ALLOWED_ORIGINS")

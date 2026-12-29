@@ -17,13 +17,17 @@ func AccessLog(log *slog.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := time.Now()
 		c.Next()
-		log.InfoContext(c.Request.Context(), "http request",
+		attrs := []any{
 			"requestId", response.RequestID(c),
 			"method", c.Request.Method,
 			"path", c.Request.URL.Path,
 			"status", c.Writer.Status(),
 			"durationMs", time.Since(start).Milliseconds(),
 			"clientIp", c.ClientIP(),
-		)
+		}
+		if userID, ok := c.Get(ContextKeyUserID); ok {
+			attrs = append(attrs, "userId", userID)
+		}
+		log.InfoContext(c.Request.Context(), "http request", attrs...)
 	}
 }

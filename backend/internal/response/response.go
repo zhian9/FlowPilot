@@ -96,6 +96,25 @@ func Accepted(c *gin.Context, data any) {
 	JSON(c, http.StatusAccepted, CodeOK, "ok", data)
 }
 
+// nullEnvelope always includes the data field (as null). It backs the
+// NullDataResponse schema used by endpoints such as logout and delete.
+type nullEnvelope struct {
+	Code      int    `json:"code"`
+	Message   string `json:"message"`
+	Data      any    `json:"data"`
+	RequestID string `json:"requestId"`
+}
+
+// OKNull writes a 200 envelope with an explicit "data": null.
+func OKNull(c *gin.Context) {
+	c.JSON(http.StatusOK, nullEnvelope{
+		Code:      CodeOK,
+		Message:   "ok",
+		Data:      nil,
+		RequestID: RequestID(c),
+	})
+}
+
 // JSON writes an arbitrary envelope. data is omitted from the JSON when nil.
 func JSON(c *gin.Context, httpStatus, code int, message string, data any) {
 	c.JSON(httpStatus, Envelope{

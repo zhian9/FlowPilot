@@ -17,6 +17,10 @@ import (
 // HeaderRequestID is the request/response header carrying the request ID.
 const HeaderRequestID = "X-Request-ID"
 
+// ContextKeyUserID is the gin context key under which the auth middleware
+// stores the authenticated user ID (as int64).
+const ContextKeyUserID = "userId"
+
 var (
 	validRequestID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 	fallbackSeq    atomic.Uint64

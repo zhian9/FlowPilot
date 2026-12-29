@@ -12,9 +12,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/joho/godotenv"
 
 	"github.com/flowpilot/flowpilot/backend/internal/config"
+	"github.com/flowpilot/flowpilot/backend/internal/module/modelconfig"
+	"github.com/flowpilot/flowpilot/backend/internal/module/user"
+	"github.com/flowpilot/flowpilot/backend/internal/platform/aiclient"
+	"github.com/flowpilot/flowpilot/backend/internal/platform/crypto"
 	"github.com/flowpilot/flowpilot/backend/internal/platform/logger"
 	"github.com/flowpilot/flowpilot/backend/internal/platform/minio"
 	"github.com/flowpilot/flowpilot/backend/internal/platform/mysql"
@@ -90,6 +95,22 @@ func run() error {
 		return err
 	}
 
+	cipher, err := crypto.New(cfg.ModelConfigEncKey)
+	if err != nil {
+		return fmt.Errorf("init model config cipher: %w", err)
+	}
+
+	userRepo := user.NewRepo(db)
+	tokens := user.NewTokenManager(cfg.JWTSecret, cfg.AccessTokenTTL, cfg.RefreshTokenTTL, rdb)
+	loginLimiter := user.NewLoginLimiter(rdb, cfg.RateLimit.LoginMaxAttempts, cfg.RateLimit.LoginWindow)
+	userSvc := user.NewService(userRepo, tokens, loginLimiter)
+	userHandler := user.NewHandler(userSvc)
+
+	aiClient := aiclient.New(nil)
+	modelConfigRepo := modelconfig.NewRepo(db)
+	modelConfigSvc := modelconfig.NewService(modelConfigRepo, cipher, aiClient, aiClient)
+	modelConfigHandler := modelconfig.NewHandler(modelConfigSvc)
+
 	router := server.NewRouter(server.Deps{
 		Logger:             log,
 		CORSAllowedOrigins: cfg.CORSAllowedOrigins,
@@ -98,6 +119,10 @@ func run() error {
 			{Name: "redis", Check: func(ctx context.Context) error { return redis.Ping(ctx, rdb) }},
 			{Name: "qdrant", Check: qdrantClient.HealthCheck},
 			{Name: "minio", Check: minioClient.HealthCheck},
+		},
+		RegisterAPIRoutes: func(api *gin.RouterGroup) {
+			userHandler.RegisterRoutes(api)
+			modelConfigHandler.RegisterRoutes(api, userHandler.AuthMiddleware())
 		},
 	})
 

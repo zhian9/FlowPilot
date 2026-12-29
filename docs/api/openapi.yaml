@@ -1591,10 +1591,11 @@ components:
         createdAt: { type: string, format: date-time }
     RunSummary:
       type: object
-      required: [id, workflowId, runMode, triggerSource, triggeredBy, status, cancelRequested, createdAt]
+      required: [id, workflowId, workflowName, runMode, triggerSource, triggeredBy, status, cancelRequested, createdAt]
       properties:
         id: { type: integer, format: int64, example: 1024 }
         workflowId: { type: integer, format: int64, example: 12 }
+        workflowName: { type: string, description: 工作流当前名称（工作流被软删除后仍可取到），用于运行列表展示, example: 售后问答 }
         runMode: { $ref: '#/components/schemas/RunMode' }
         triggerSource: { $ref: '#/components/schemas/TriggerSource' }
         triggeredBy: { type: integer, format: int64, example: 1 }
@@ -1648,9 +1649,8 @@ components:
       allOf:
         - $ref: '#/components/schemas/RunSummary'
         - type: object
-          required: [workflowName, workflowVersionId, input, output, nodeRuns]
+          required: [workflowVersionId, input, output, nodeRuns]
           properties:
-            workflowName: { type: string, example: 售后问答 }
             workflowVersionId: { type: integer, format: int64, nullable: true, example: null }
             input:
               type: object

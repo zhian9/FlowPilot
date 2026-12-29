@@ -173,7 +173,7 @@
 - `input` 必填对象，按所选定义的 start 节点 `inputs` 校验（必填、类型、补默认）；不符合 → `40001`（message 指出字段）。`debug` 模式草稿业务校验不通过 → `40002` + `errors`。
 - 成功 `202`，`data = { id, workflowId, runMode, status: "pending", createdAt }`。
 - 限制：单用户同时 `pending/running` 的运行数 ≤ `RATE_LIMIT_MAX_CONCURRENT_RUNS`（默认 2）；单用户每日创建运行数 ≤ 200；超出 `42901`。
-- 列表 `GET /runs`：工作流所有者可见该工作流下全部运行；其他用户只可见自己触发的运行。`scope=mine` 仅返回 `triggeredBy = 当前用户`；默认（不传或 `all`）按可见性返回。`workflowId`、`status` 可选筛选；按 `createdAt` 倒序；列表项不含 `input`/`output`/`nodeRuns`。
+- 列表 `GET /runs`：工作流所有者可见该工作流下全部运行；其他用户只可见自己触发的运行。`scope=mine` 仅返回 `triggeredBy = 当前用户`；默认（不传或 `all`）按可见性返回。`workflowId`、`status` 可选筛选；按 `createdAt` 倒序；列表项包含 `workflowName`（工作流当前名称，便于跨工作流展示），不含 `input`/`output`/`nodeRuns`。
 - 详情 `GET /runs/{id}`：含 `workflowName`、`workflowVersionId`、`input`、`output`、`nodeRuns`（按 `startedAt` 升序、`nodeId` 字典序，未开始的排在最后）。不可见或不存在 → `40401`。
 - 日志 `GET /runs/{id}/logs?afterId=0&limit=200`：返回 `id > afterId` 的日志，按 `id` 升序；`limit` 1～500，默认 200；`data = { items, hasMore, lastId }`，客户端用 `lastId` 作为下次 `afterId`。
 - 取消 `POST /runs/{id}/cancel`：运行处于 `pending`/`running` → 记录取消请求并返回 `200`，`data = { id, status, cancelRequested: true }`（若仍在 `pending` 未被领取，终态由 Worker 在领取时置 `canceled`）；已处于终态 → `40901`。取消后的终态为 `canceled`（`errorCode=RUN_CANCELED`）。

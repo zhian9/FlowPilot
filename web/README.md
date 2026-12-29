@@ -86,7 +86,7 @@ web/
 │   │   ├── published/            # 已发布工作流（P3 占位）
 │   │   ├── runs/                 # 运行记录（P3 占位）
 │   │   ├── knowledge/            # 知识库（P4 占位）
-│   │   ├── model-configs/        # 模型配置（P1 占位）
+│   │   ├── model-configs/        # 模型配置（列表、筛选、表单对话框、删除确认、连通性测试）
 │   │   ├── not-found/
 │   │   └── workflow/definition/  # 工作流定义类型与常量（workflow-engine.md 第 3～6、8、10 节）
 │   ├── lib/                      # cn、运行环境开关
@@ -109,7 +109,7 @@ web/
 | `/published` | 已发布工作流（占位） | 需登录 |
 | `/runs` | 运行记录（占位） | 需登录 |
 | `/knowledge` | 知识库（占位） | 需登录 |
-| `/models` | 模型配置（占位） | 需登录 |
+| `/models` | 模型配置（列表、按 kind 筛选、创建/编辑、删除、连通性测试） | 需登录 |
 | `*` | 404 | 公开 |
 
 ## API 层约定
@@ -131,6 +131,15 @@ web/
 - 连通性测试 Mock 约定：`apiKey` 中包含 `invalid` 时返回 `ok=false` 与错误原因，否则返回 `ok=true`。
 - `POST /auth/wechat/login` 按契约固定返回 `50301`（小程序暂缓）。
 - 后端对应模块上线后：删除对应处理器，并把 `VITE_USE_MOCK` 置为 `false` 联调。
+
+## 模型配置页（P1）
+
+- 接口：`GET /model-configs?kind=`、`POST /model-configs`、`PATCH /model-configs/{id}`、`DELETE /model-configs/{id}`、`POST /model-configs/{id}/test`；字段规则按 `docs/api/README.md` 4.3。
+- 列表按 kind 筛选（全部 / 对话模型 / 向量模型）；在某个筛选下点击「添加模型配置」时默认选中该类型。
+- 表单联动：`kind=embedding` 时供应商仅 `openai_compatible` 且锁定、显示 `dimensions`（1～8192 必填）；`kind=chat` 时供应商可选 `deepseek` / `openai_compatible`，`deepseek` 的 `baseUrl` 可留空（后端补默认地址），`openai_compatible` 必填且以 `http://` / `https://` 开头。
+- API Key：创建必填、编辑时留空表示不修改；密码输入框，不写入 localStorage / 状态持久化 / 控制台；列表只展示 `apiKeyMasked` 与 `apiKeyLast4`。
+- 连通性测试：每个配置行独立展示「测试中 / 连接正常 · {latencyMs}ms / 失败：{error} · {latencyMs}ms」；`HTTP 200` 且 `ok=false` 时展示 `error` 与耗时；配置被编辑后清除旧的测试结果。
+- 删除：确认对话框；后端返回 `40901`（被知识库引用）时在对话框内展示后端 `message`；`40401` 等同样展示 `message`。
 
 ## 变更约定
 

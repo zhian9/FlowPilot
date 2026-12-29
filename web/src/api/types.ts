@@ -358,6 +358,8 @@ export interface RunCreated {
 export interface RunSummary {
   id: number
   workflowId: number
+  /** 工作流当前名称（工作流被软删除后仍可取到），用于运行列表展示 */
+  workflowName: string
   runMode: RunMode
   triggerSource: TriggerSource
   triggeredBy: number
@@ -394,7 +396,6 @@ export interface NodeRun {
 }
 
 export interface RunDetail extends RunSummary {
-  workflowName: string
   workflowVersionId: number | null
   input: Record<string, unknown>
   /** 运行输出（第一个成功 end 节点的输出对象） */

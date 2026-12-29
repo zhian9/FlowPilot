@@ -56,3 +56,14 @@ export function isAuthExpiredError(error: unknown): boolean {
     (error.code === ERROR_CODES.UNAUTHENTICATED || error.code === ERROR_CODES.TOKEN_EXPIRED)
   )
 }
+
+/** 请求是否因 AbortController.abort() 被取消（取消不是错误，调用方应静默忽略）。 */
+export function isRequestCanceled(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false
+  const candidate = error as { code?: unknown; name?: unknown; __CANCEL__?: unknown }
+  return (
+    candidate.code === 'ERR_CANCELED' ||
+    candidate.name === 'CanceledError' ||
+    candidate.__CANCEL__ === true
+  )
+}

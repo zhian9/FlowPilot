@@ -72,6 +72,14 @@ func agentNode(id string, modelID int64, prompt string, tools ...any) map[string
 	}
 }
 
+func jsonParseNode(id, input, path string) map[string]any {
+	cfg := map[string]any{"input": input}
+	if path != "" {
+		cfg["path"] = path
+	}
+	return map[string]any{"id": id, "type": "json_parse", "config": cfg}
+}
+
 func kbNode(id string, kbID int64, query string) map[string]any {
 	return map[string]any{
 		"id":     id,
@@ -1044,6 +1052,85 @@ func TestValidationAgentNode(t *testing.T) {
 		errs := validateNodes(t, nodes, edges, ctx)
 		if e := findCodeFor(errs, definition.CodeInvalidHandle, "agent_1"); e == nil {
 			t.Errorf("errs = %+v, want INVALID_HANDLE for agent_1", errs)
+		}
+	})
+}
+
+func TestValidationJSONParseNode(t *testing.T) {
+	t.Parallel()
+
+	t.Run("valid workflow with template and path", func(t *testing.T) {
+		nodes := []any{
+			startNode("start_1"),
+			jsonParseNode("json_1", "{{ start_1.question }}", "intent.items[0].name"),
+			endNode("end_1", "{{ json_1.value.name }}"),
+		}
+		edges := []any{
+			edge("e1", "start_1", "out", "json_1"),
+			edge("e2", "json_1", "out", "end_1"),
+		}
+		errs := validateNodes(t, nodes, edges, ValidateContext{})
+		if len(errs) != 0 {
+			t.Errorf("errs = %+v, want none", errs)
+		}
+	})
+
+	t.Run("template syntax in input", func(t *testing.T) {
+		nodes := []any{startNode("start_1"), jsonParseNode("json_1", "{{ start_1.question", ""), endNode("end_1", "{{ json_1.value }}")}
+		edges := []any{edge("e1", "start_1", "out", "json_1"), edge("e2", "json_1", "out", "end_1")}
+		errs := validateNodes(t, nodes, edges, ValidateContext{})
+		if e := findCodeFor(errs, definition.CodeTemplateSyntax, "json_1"); e == nil || !strings.Contains(e.Path, "config.input") {
+			t.Errorf("errs = %+v, want TEMPLATE_SYNTAX on json_1.config.input", errs)
+		}
+	})
+
+	t.Run("non ancestor reference in input", func(t *testing.T) {
+		nodes := []any{
+			startNode("start_1"),
+			llmNode("llm_1", 1, "{{ start_1.question }}"),
+			jsonParseNode("json_1", "{{ llm_1.text }}", ""),
+			endNode("end_1", "{{ json_1.value }}"),
+		}
+		edges := []any{
+			edge("e1", "start_1", "out", "llm_1"),
+			edge("e2", "llm_1", "out", "end_1"),
+			edge("e3", "start_1", "out", "json_1"),
+			edge("e4", "json_1", "out", "end_1"),
+		}
+		errs := validateNodes(t, nodes, edges, chatCtx)
+		if e := findCodeFor(errs, definition.CodeNonAncestorRef, "json_1"); e == nil || !strings.Contains(e.Path, "config.input") {
+			t.Errorf("errs = %+v, want NON_ANCESTOR_REF on json_1.config.input", errs)
+		}
+	})
+
+	t.Run("invalid path reports INVALID_CONFIG", func(t *testing.T) {
+		nodes := []any{startNode("start_1"), jsonParseNode("json_1", "{{ start_1.question }}", "a..b"), endNode("end_1", "{{ json_1.value }}")}
+		edges := []any{edge("e1", "start_1", "out", "json_1"), edge("e2", "json_1", "out", "end_1")}
+		errs := validateNodes(t, nodes, edges, ValidateContext{})
+		if !hasCodeWithPath(errs, definition.CodeInvalidConfig, "config.path", "") {
+			t.Errorf("errs = %+v, want INVALID_CONFIG on config.path", errs)
+		}
+	})
+
+	t.Run("retry is not allowed", func(t *testing.T) {
+		n := jsonParseNode("json_1", "{{ start_1.question }}", "")
+		n["retry"] = map[string]any{"maxAttempts": 2, "backoffMs": 100}
+		nodes := []any{startNode("start_1"), n, endNode("end_1", "{{ json_1.value }}")}
+		edges := []any{edge("e1", "start_1", "out", "json_1"), edge("e2", "json_1", "out", "end_1")}
+		errs := validateNodes(t, nodes, edges, ValidateContext{})
+		if !hasCodeWithPath(errs, definition.CodeInvalidConfig, "retry", "") {
+			t.Errorf("errs = %+v, want INVALID_CONFIG on retry", errs)
+		}
+	})
+
+	t.Run("source handle must be out", func(t *testing.T) {
+		nodes := []any{startNode("start_1"), jsonParseNode("json_1", "{{ start_1.question }}", ""), endNode("end_1", "{{ json_1.value }}")}
+		edges := []any{edge("e1", "start_1", "out", "json_1"), map[string]any{
+			"id": "e2", "source": "json_1", "sourceHandle": "true", "target": "end_1", "targetHandle": "in",
+		}}
+		errs := validateNodes(t, nodes, edges, ValidateContext{})
+		if e := findCodeFor(errs, definition.CodeInvalidHandle, "json_1"); e == nil {
+			t.Errorf("errs = %+v, want INVALID_HANDLE for json_1", errs)
 		}
 	})
 }

@@ -10,9 +10,10 @@ import (
 )
 
 var (
-	nodeIDPattern    = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]{0,31}$`)
-	edgeIDPattern    = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
-	inputNamePattern = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]{0,31}$`)
+	nodeIDPattern        = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]{0,31}$`)
+	edgeIDPattern        = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
+	inputNamePattern     = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]{0,31}$`)
+	jsonParsePathPattern = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*|\[\d+\])*$`)
 )
 
 var (
@@ -35,6 +36,7 @@ var (
 	agentToolCommonKeys    = keySet("type", "name", "description")
 	agentKnowledgeToolKeys = keySet("type", "name", "description", "knowledgeBaseId", "topK", "scoreThreshold")
 	agentHTTPToolKeys      = keySet("type", "name", "description", "method", "url", "headers", "query", "bodyType", "body", "failOnHttpError")
+	jsonParseConfigKeys    = keySet("input", "path")
 )
 
 func keySet(keys ...string) map[string]struct{} {
@@ -302,6 +304,8 @@ func (s *parseState) parseConfig(node Node, path string, obj map[string]json.Raw
 		return s.parseKnowledgeConfig(node.ID, path, obj)
 	case NodeTypeAgent:
 		return s.parseAgentConfig(node.ID, path, obj)
+	case NodeTypeJSONParse:
+		return s.parseJSONParseConfig(node.ID, path, obj)
 	default:
 		return nil
 	}
@@ -834,6 +838,32 @@ func (s *parseState) parseAgentTool(nodeID, path string, raw json.RawMessage, se
 		s.checkUnknown(obj, agentToolCommonKeys, path, nodeID, "", CodeInvalidConfig)
 	}
 	return tool
+}
+
+func (s *parseState) parseJSONParseConfig(nodeID, path string, obj map[string]json.RawMessage) *JSONParseConfig {
+	s.checkUnknown(obj, jsonParseConfigKeys, path, nodeID, "", CodeInvalidConfig)
+	cfg := &JSONParseConfig{}
+
+	if r, ok := obj["input"]; !ok {
+		s.add(CodeInvalidConfig, nodeID, "", path+".input", "缺少 input")
+	} else if IsJSONNull(r) {
+		s.add(CodeInvalidConfig, nodeID, "", path+".input", "input 必须是字符串模板")
+	} else if err := json.Unmarshal(r, &cfg.Input); err != nil {
+		s.add(CodeInvalidConfig, nodeID, "", path+".input", "input 必须是字符串模板")
+	} else if utf8.RuneCountInString(cfg.Input) > 2000 {
+		s.add(CodeInvalidConfig, nodeID, "", path+".input", "input 长度不能超过 2000 个字符")
+	}
+
+	if r, ok := obj["path"]; ok && !IsJSONNull(r) {
+		if err := json.Unmarshal(r, &cfg.Path); err != nil {
+			s.add(CodeInvalidConfig, nodeID, "", path+".path", "path 必须是字符串")
+		} else if utf8.RuneCountInString(cfg.Path) > 200 {
+			s.add(CodeInvalidConfig, nodeID, "", path+".path", "path 长度不能超过 200 个字符")
+		} else if cfg.Path != "" && !jsonParsePathPattern.MatchString(cfg.Path) {
+			s.add(CodeInvalidConfig, nodeID, "", path+".path", "path 格式不合法：仅支持对象键（字母/数字/下划线）与数组下标")
+		}
+	}
+	return cfg
 }
 
 func (s *parseState) parseEdge(index int, raw json.RawMessage) Edge {

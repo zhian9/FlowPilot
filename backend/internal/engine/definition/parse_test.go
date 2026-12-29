@@ -111,6 +111,7 @@ func TestParseDefaultsForAllNodeTypes(t *testing.T) {
 			map[string]any{"id": "h", "type": "http", "config": map[string]any{"method": "GET", "url": "https://example.com"}},
 			map[string]any{"id": "k", "type": "knowledge", "config": map[string]any{"knowledgeBaseId": 2, "query": "{{ s.q }}"}},
 			map[string]any{"id": "a", "type": "agent", "config": map[string]any{"modelConfigId": 1, "userPrompt": "hi"}},
+			map[string]any{"id": "j", "type": "json_parse", "config": map[string]any{"input": "{{ s.q }}", "path": "a.b[0]"}},
 			map[string]any{"id": "c", "type": "condition", "config": map[string]any{"expression": map[string]any{
 				"type": "group", "logic": "and", "conditions": []any{map[string]any{
 					"type": "condition", "left": "{{ s.q }}", "operator": "is_empty",
@@ -168,6 +169,15 @@ func TestParseDefaultsForAllNodeTypes(t *testing.T) {
 		acfg.Temperature != 0.7 || acfg.MaxTokens != 1024 || acfg.MaxIterations != 5 ||
 		len(acfg.Tools) != 0 {
 		t.Errorf("agent config = %+v", acfg)
+	}
+
+	jp := byID["j"]
+	if jp.Name != "JSON 解析" || jp.TimeoutMs != 5000 || jp.Retry != (Retry{MaxAttempts: 1, BackoffMs: 500}) {
+		t.Errorf("json_parse node = %+v", jp)
+	}
+	jcfg, ok := jp.Config.(*JSONParseConfig)
+	if !ok || jcfg.Input != "{{ s.q }}" || jcfg.Path != "a.b[0]" {
+		t.Errorf("json_parse config = %#v", jp.Config)
 	}
 
 	cond := byID["c"]
@@ -736,5 +746,79 @@ func TestParseErrorCap(t *testing.T) {
 	_, errs := Parse(raw)
 	if len(errs) > MaxValidationErrors {
 		t.Errorf("len(errs) = %d, want <= %d", len(errs), MaxValidationErrors)
+	}
+}
+
+func TestParseJSONParseConfig(t *testing.T) {
+	t.Parallel()
+	def, errs := Parse(oneNodeDef(t, map[string]any{
+		"id": "j", "type": "json_parse",
+		"config": map[string]any{"input": "{{ s.q }}", "path": "items[0]._name2"},
+	}))
+	if len(errs) != 0 {
+		t.Fatalf("Parse() errors = %+v", errs)
+	}
+	cfg := def.Nodes[0].Config.(*JSONParseConfig)
+	if cfg.Input != "{{ s.q }}" || cfg.Path != "items[0]._name2" {
+		t.Errorf("config = %+v", cfg)
+	}
+
+	// path omitted/null and empty string mean the whole JSON document.
+	for _, rawPath := range []any{nil, ""} {
+		def, errs := Parse(oneNodeDef(t, map[string]any{
+			"id": "j", "type": "json_parse",
+			"config": map[string]any{"input": "x", "path": rawPath},
+		}))
+		if len(errs) != 0 {
+			t.Errorf("path %v: Parse() errors = %+v", rawPath, errs)
+		}
+		if cfg := def.Nodes[0].Config.(*JSONParseConfig); cfg.Path != "" {
+			t.Errorf("path %v: cfg.Path = %q", rawPath, cfg.Path)
+		}
+	}
+}
+
+func TestParseJSONParseConfigErrors(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		config  map[string]any
+		pathSub string
+	}{
+		{name: "missing input", config: map[string]any{}, pathSub: "config.input"},
+		{name: "null input", config: map[string]any{"input": nil}, pathSub: "config.input"},
+		{name: "input wrong type", config: map[string]any{"input": 123}, pathSub: "config.input"},
+		{name: "input too long", config: map[string]any{"input": strings.Repeat("a", 2001)}, pathSub: "config.input"},
+		{name: "path wrong type", config: map[string]any{"input": "x", "path": 5}, pathSub: "config.path"},
+		{name: "path too long", config: map[string]any{"input": "x", "path": strings.Repeat("a", 201)}, pathSub: "config.path"},
+		{name: "path leading digit", config: map[string]any{"input": "x", "path": "1a"}, pathSub: "config.path"},
+		{name: "path hyphen", config: map[string]any{"input": "x", "path": "a-b"}, pathSub: "config.path"},
+		{name: "path leading dot", config: map[string]any{"input": "x", "path": ".a"}, pathSub: "config.path"},
+		{name: "path trailing dot", config: map[string]any{"input": "x", "path": "a."}, pathSub: "config.path"},
+		{name: "path double dot", config: map[string]any{"input": "x", "path": "a..b"}, pathSub: "config.path"},
+		{name: "path empty key", config: map[string]any{"input": "x", "path": "a.[0]"}, pathSub: "config.path"},
+		{name: "path negative index", config: map[string]any{"input": "x", "path": "a[-1]"}, pathSub: "config.path"},
+		{name: "path unclosed bracket", config: map[string]any{"input": "x", "path": "a[0"}, pathSub: "config.path"},
+		{name: "path root array", config: map[string]any{"input": "x", "path": "[0]"}, pathSub: "config.path"},
+		{name: "path whitespace", config: map[string]any{"input": "x", "path": "a. b"}, pathSub: "config.path"},
+		{name: "unknown config field", config: map[string]any{"input": "x", "extra": 1}, pathSub: "config.extra"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, errs := Parse(oneNodeDef(t, map[string]any{"id": "j", "type": "json_parse", "config": tt.config}))
+			if !hasErr(errs, CodeInvalidConfig, tt.pathSub, "") {
+				t.Errorf("Parse() errors = %+v, want INVALID_CONFIG path containing %q", errs, tt.pathSub)
+			}
+		})
+	}
+
+	// retry is not supported for json_parse.
+	_, errs := Parse(oneNodeDef(t, map[string]any{
+		"id": "j", "type": "json_parse", "retry": map[string]any{"maxAttempts": 2},
+		"config": map[string]any{"input": "x"},
+	}))
+	if !hasErr(errs, CodeInvalidConfig, "retry", "") {
+		t.Errorf("Parse(retry) errors = %+v, want INVALID_CONFIG on retry", errs)
 	}
 }

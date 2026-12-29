@@ -17,6 +17,7 @@ const (
 	NodeTypeHTTP      = "http"
 	NodeTypeKnowledge = "knowledge"
 	NodeTypeAgent     = "agent"
+	NodeTypeJSONParse = "json_parse"
 )
 
 // Reserved node IDs and template roots.
@@ -252,10 +253,19 @@ type AgentConfig struct {
 // NodeType implements NodeConfig.
 func (*AgentConfig) NodeType() string { return NodeTypeAgent }
 
+// JSONParseConfig is the typed config of a json_parse node.
+type JSONParseConfig struct {
+	Input string
+	Path  string
+}
+
+// NodeType implements NodeConfig.
+func (*JSONParseConfig) NodeType() string { return NodeTypeJSONParse }
+
 // IsKnownNodeType reports whether t is a supported node type.
 func IsKnownNodeType(t string) bool {
 	switch t {
-	case NodeTypeStart, NodeTypeEnd, NodeTypeLLM, NodeTypeCondition, NodeTypeHTTP, NodeTypeKnowledge, NodeTypeAgent:
+	case NodeTypeStart, NodeTypeEnd, NodeTypeLLM, NodeTypeCondition, NodeTypeHTTP, NodeTypeKnowledge, NodeTypeAgent, NodeTypeJSONParse:
 		return true
 	default:
 		return false
@@ -289,7 +299,7 @@ func NodeAllowsRetry(t string) bool {
 // DefaultTimeoutMs returns the default timeout for a node type.
 func DefaultTimeoutMs(t string) int {
 	switch t {
-	case NodeTypeStart, NodeTypeEnd, NodeTypeCondition:
+	case NodeTypeStart, NodeTypeEnd, NodeTypeCondition, NodeTypeJSONParse:
 		return 5000
 	case NodeTypeHTTP:
 		return 30000
@@ -321,6 +331,8 @@ func DefaultNodeName(t string) string {
 		return "知识库检索"
 	case NodeTypeAgent:
 		return "Agent 工具调用"
+	case NodeTypeJSONParse:
+		return "JSON 解析"
 	default:
 		return t
 	}

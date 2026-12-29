@@ -39,6 +39,8 @@ const (
 	CodeModelConfigNotFound   = "MODEL_CONFIG_NOT_FOUND"
 	CodeLLMCallFailed         = "LLM_CALL_FAILED"
 	CodeAgentMaxIterations    = "AGENT_MAX_ITERATIONS"
+	CodeJSONParseFailed       = "JSON_PARSE_FAILED"
+	CodeJSONPathNotFound      = "JSON_PATH_NOT_FOUND"
 	CodeHTTPRequestFailed     = "HTTP_REQUEST_FAILED"
 	CodeSSRFBlocked           = "SSRF_BLOCKED"
 	CodeKnowledgeBaseNotFound = "KNOWLEDGE_BASE_NOT_FOUND"

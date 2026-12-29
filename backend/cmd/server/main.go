@@ -136,6 +136,7 @@ func run() error {
 	registry.MustRegister(nodes.NewLLM(aiClient, modelConfigSvc))
 	registry.MustRegister(nodes.NewKnowledge(knowledgeSvc, modelConfigSvc, aiClient, qdrantClient))
 	registry.MustRegister(nodes.NewAgent(aiClient, modelConfigSvc, knowledgeSvc, modelConfigSvc, aiClient, qdrantClient, cfg.HTTPNodeAllowPrivate))
+	registry.MustRegister(nodes.NewJSONParse())
 
 	executionRepo := execution.NewRepo(db)
 	eventBus := execution.NewEventBus(rdb, log)

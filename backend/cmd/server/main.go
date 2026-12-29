@@ -1,0 +1,153 @@
+// Command server runs the FlowPilot HTTP backend.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/joho/godotenv"
+
+	"github.com/flowpilot/flowpilot/backend/internal/config"
+	"github.com/flowpilot/flowpilot/backend/internal/platform/logger"
+	"github.com/flowpilot/flowpilot/backend/internal/platform/minio"
+	"github.com/flowpilot/flowpilot/backend/internal/platform/mysql"
+	"github.com/flowpilot/flowpilot/backend/internal/platform/qdrant"
+	"github.com/flowpilot/flowpilot/backend/internal/platform/redis"
+	"github.com/flowpilot/flowpilot/backend/internal/server"
+)
+
+const (
+	startupTimeout  = 15 * time.Second
+	shutdownTimeout = 5 * time.Second
+)
+
+func main() {
+	if err := run(); err != nil {
+		bootstrap := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+		bootstrap.Error("server exited with error", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	if err := loadDotEnv(); err != nil {
+		return err
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	log := logger.New(cfg.AppEnv)
+	slog.SetDefault(log)
+
+	startupCtx, cancelStartup := context.WithTimeout(context.Background(), startupTimeout)
+	defer cancelStartup()
+
+	db, err := mysql.Open(startupCtx, cfg.MySQLDSN, log)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := mysql.Close(db); err != nil {
+			log.Warn("close mysql", "err", err)
+		}
+	}()
+
+	rdb, err := redis.New(startupCtx, cfg.Redis.Addr, cfg.Redis.Password, cfg.Redis.DB)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := rdb.Close(); err != nil {
+			log.Warn("close redis", "err", err)
+		}
+	}()
+
+	qdrantClient := qdrant.New(cfg.Qdrant.URL, cfg.Qdrant.APIKey)
+	if err := qdrantClient.HealthCheck(startupCtx); err != nil {
+		return err
+	}
+
+	minioClient, err := minio.New(
+		cfg.Minio.Endpoint,
+		cfg.Minio.AccessKey,
+		cfg.Minio.SecretKey,
+		cfg.Minio.UseSSL,
+		cfg.Minio.Bucket,
+		log,
+	)
+	if err != nil {
+		return err
+	}
+	if err := minioClient.EnsureBucket(startupCtx); err != nil {
+		return err
+	}
+
+	router := server.NewRouter(server.Deps{
+		Logger:             log,
+		CORSAllowedOrigins: cfg.CORSAllowedOrigins,
+		ReadyChecks: []server.ReadyCheck{
+			{Name: "mysql", Check: func(ctx context.Context) error { return mysql.Ping(ctx, db) }},
+			{Name: "redis", Check: func(ctx context.Context) error { return redis.Ping(ctx, rdb) }},
+			{Name: "qdrant", Check: qdrantClient.HealthCheck},
+			{Name: "minio", Check: minioClient.HealthCheck},
+		},
+	})
+
+	httpServer := &http.Server{
+		Addr:              cfg.HTTPAddr,
+		Handler:           router,
+		ReadHeaderTimeout: 10 * time.Second,
+		// No WriteTimeout: SSE streams stay open for the lifetime of a run.
+		IdleTimeout: 120 * time.Second,
+	}
+
+	serveErr := make(chan error, 1)
+	go func() {
+		log.Info("http server listening", "addr", cfg.HTTPAddr, "env", cfg.AppEnv)
+		serveErr <- httpServer.ListenAndServe()
+	}()
+
+	stopCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	select {
+	case err := <-serveErr:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			return fmt.Errorf("http server: %w", err)
+		}
+		return nil
+	case <-stopCtx.Done():
+		log.Info("shutdown signal received")
+	}
+
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancelShutdown()
+	if err := httpServer.Shutdown(shutdownCtx); err != nil {
+		log.Warn("graceful shutdown incomplete, forcing close", "err", err)
+		if closeErr := httpServer.Close(); closeErr != nil {
+			return fmt.Errorf("close http server: %w", closeErr)
+		}
+	}
+	if err := <-serveErr; err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return fmt.Errorf("http server: %w", err)
+	}
+	log.Info("shutdown complete")
+	return nil
+}
+
+// loadDotEnv loads backend/.env when present. Existing environment variables
+// always take precedence. Production deployments inject variables directly.
+func loadDotEnv() error {
+	if err := godotenv.Load(); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("load .env: %w", err)
+	}
+	return nil
+}

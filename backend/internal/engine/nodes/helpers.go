@@ -4,9 +4,9 @@ package nodes
 import (
 	"fmt"
 
-	"github.com/flowpilot/flowpilot/backend/internal/engine"
-	"github.com/flowpilot/flowpilot/backend/internal/engine/definition"
-	"github.com/flowpilot/flowpilot/backend/internal/engine/template"
+	"github.com/zhian9/FlowPilot/backend/internal/engine"
+	"github.com/zhian9/FlowPilot/backend/internal/engine/definition"
+	"github.com/zhian9/FlowPilot/backend/internal/engine/template"
 )
 
 // evalTemplate parses and evaluates one template field, mapping failures to

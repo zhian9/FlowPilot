@@ -15,7 +15,7 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 	"golang.org/x/crypto/bcrypt"
 
-	"github.com/flowpilot/flowpilot/backend/internal/response"
+	"github.com/zhian9/FlowPilot/backend/internal/response"
 )
 
 func TestMain(m *testing.M) {

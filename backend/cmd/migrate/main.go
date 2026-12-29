@@ -20,9 +20,9 @@ import (
 	"github.com/golang-migrate/migrate/v4/source/iofs"
 	"github.com/joho/godotenv"
 
-	"github.com/flowpilot/flowpilot/backend/internal/config"
-	"github.com/flowpilot/flowpilot/backend/internal/platform/logger"
-	"github.com/flowpilot/flowpilot/backend/migrations"
+	"github.com/zhian9/FlowPilot/backend/internal/config"
+	"github.com/zhian9/FlowPilot/backend/internal/platform/logger"
+	"github.com/zhian9/FlowPilot/backend/migrations"
 )
 
 const (

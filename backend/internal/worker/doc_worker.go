@@ -16,9 +16,9 @@ import (
 
 	goredis "github.com/redis/go-redis/v9"
 
-	"github.com/flowpilot/flowpilot/backend/internal/module/knowledge"
-	"github.com/flowpilot/flowpilot/backend/internal/platform/aiclient"
-	"github.com/flowpilot/flowpilot/backend/internal/platform/qdrant"
+	"github.com/zhian9/FlowPilot/backend/internal/module/knowledge"
+	"github.com/zhian9/FlowPilot/backend/internal/platform/aiclient"
+	"github.com/zhian9/FlowPilot/backend/internal/platform/qdrant"
 )
 
 const (

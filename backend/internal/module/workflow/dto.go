@@ -3,7 +3,7 @@ package workflow
 import (
 	"encoding/json"
 
-	"github.com/flowpilot/flowpilot/backend/internal/engine/definition"
+	"github.com/zhian9/FlowPilot/backend/internal/engine/definition"
 )
 
 // CreateRequest is the body of POST /workflows.

@@ -7,7 +7,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/flowpilot/flowpilot/backend/internal/platform/mysql"
+	"github.com/zhian9/FlowPilot/backend/internal/platform/mysql"
 )
 
 var (

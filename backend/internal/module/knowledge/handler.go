@@ -8,8 +8,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/flowpilot/flowpilot/backend/internal/response"
-	"github.com/flowpilot/flowpilot/backend/internal/server/middleware"
+	"github.com/zhian9/FlowPilot/backend/internal/response"
+	"github.com/zhian9/FlowPilot/backend/internal/server/middleware"
 )
 
 // Handler exposes the knowledge base and document HTTP endpoints.

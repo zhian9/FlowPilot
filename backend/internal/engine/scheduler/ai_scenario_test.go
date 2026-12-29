@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowpilot/flowpilot/backend/internal/engine"
-	"github.com/flowpilot/flowpilot/backend/internal/engine/definition"
-	"github.com/flowpilot/flowpilot/backend/internal/engine/nodes"
-	"github.com/flowpilot/flowpilot/backend/internal/platform/aiclient"
-	"github.com/flowpilot/flowpilot/backend/internal/platform/qdrant"
+	"github.com/zhian9/FlowPilot/backend/internal/engine"
+	"github.com/zhian9/FlowPilot/backend/internal/engine/definition"
+	"github.com/zhian9/FlowPilot/backend/internal/engine/nodes"
+	"github.com/zhian9/FlowPilot/backend/internal/platform/aiclient"
+	"github.com/zhian9/FlowPilot/backend/internal/platform/qdrant"
 )
 
 type scnChat struct {

@@ -8,7 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/flowpilot/flowpilot/backend/internal/response"
+	"github.com/zhian9/FlowPilot/backend/internal/response"
 )
 
 // Recovery converts panics into the unified 50001 response and logs the

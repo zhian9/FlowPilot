@@ -13,10 +13,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/flowpilot/flowpilot/backend/internal/module/modelconfig"
-	"github.com/flowpilot/flowpilot/backend/internal/platform/aiclient"
-	"github.com/flowpilot/flowpilot/backend/internal/platform/qdrant"
-	"github.com/flowpilot/flowpilot/backend/internal/response"
+	"github.com/zhian9/FlowPilot/backend/internal/module/modelconfig"
+	"github.com/zhian9/FlowPilot/backend/internal/platform/aiclient"
+	"github.com/zhian9/FlowPilot/backend/internal/platform/qdrant"
+	"github.com/zhian9/FlowPilot/backend/internal/response"
 )
 
 const (

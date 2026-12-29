@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flowpilot/flowpilot/backend/internal/engine/definition"
+	"github.com/zhian9/FlowPilot/backend/internal/engine/definition"
 )
 
 func strPtr(s string) *string { return &s }

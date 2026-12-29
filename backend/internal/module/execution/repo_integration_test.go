@@ -14,7 +14,7 @@ import (
 	mysqlDriver "github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 
-	"github.com/flowpilot/flowpilot/backend/internal/platform/mysql"
+	"github.com/zhian9/FlowPilot/backend/internal/platform/mysql"
 )
 
 func openIntegrationDB(t *testing.T) *gorm.DB {

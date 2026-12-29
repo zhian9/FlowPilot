@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowpilot/flowpilot/backend/internal/engine/definition"
-	"github.com/flowpilot/flowpilot/backend/internal/response"
+	"github.com/zhian9/FlowPilot/backend/internal/engine/definition"
+	"github.com/zhian9/FlowPilot/backend/internal/response"
 )
 
 type fakeUserDirectory struct {

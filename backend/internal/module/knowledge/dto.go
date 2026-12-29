@@ -1,6 +1,6 @@
 package knowledge
 
-import "github.com/flowpilot/flowpilot/backend/internal/response"
+import "github.com/zhian9/FlowPilot/backend/internal/response"
 
 // CreateKBRequest is the body of POST /knowledge-bases.
 type CreateKBRequest struct {

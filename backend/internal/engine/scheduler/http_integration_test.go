@@ -7,9 +7,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/flowpilot/flowpilot/backend/internal/engine"
-	"github.com/flowpilot/flowpilot/backend/internal/engine/definition"
-	"github.com/flowpilot/flowpilot/backend/internal/engine/nodes"
+	"github.com/zhian9/FlowPilot/backend/internal/engine"
+	"github.com/zhian9/FlowPilot/backend/internal/engine/definition"
+	"github.com/zhian9/FlowPilot/backend/internal/engine/nodes"
 )
 
 func TestSchedulerHTTPNodeRetries500ThenSucceeds(t *testing.T) {

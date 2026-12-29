@@ -6,7 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/flowpilot/flowpilot/backend/internal/response"
+	"github.com/zhian9/FlowPilot/backend/internal/response"
 )
 
 // AccessLog logs one structured line per HTTP request.

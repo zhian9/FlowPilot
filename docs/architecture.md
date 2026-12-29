@@ -79,7 +79,7 @@ FlowPilot/
 │   └── risks.md                     # 风险分析
 │
 ├── backend/                         # Go 后端
-│   ├── go.mod                       # module github.com/<owner>/flowpilot/backend（开发前替换）
+│   ├── go.mod                       # module github.com/zhian9/FlowPilot/backend（与 GitHub 仓库地址一致）
 │   ├── cmd/
 │   │   ├── server/main.go           # 组装依赖，启动 HTTP + Worker，优雅退出
 │   │   └── migrate/main.go          # 执行 SQL 迁移

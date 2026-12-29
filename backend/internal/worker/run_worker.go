@@ -18,8 +18,8 @@ import (
 
 	goredis "github.com/redis/go-redis/v9"
 
-	"github.com/flowpilot/flowpilot/backend/internal/engine"
-	"github.com/flowpilot/flowpilot/backend/internal/module/execution"
+	"github.com/zhian9/FlowPilot/backend/internal/engine"
+	"github.com/zhian9/FlowPilot/backend/internal/module/execution"
 )
 
 // RunStore is the persistence surface used by the worker. *execution.Repo

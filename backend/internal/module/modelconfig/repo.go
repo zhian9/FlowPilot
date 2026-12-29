@@ -8,7 +8,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"github.com/flowpilot/flowpilot/backend/internal/platform/mysql"
+	"github.com/zhian9/FlowPilot/backend/internal/platform/mysql"
 )
 
 var (

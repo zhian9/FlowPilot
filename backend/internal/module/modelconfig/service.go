@@ -9,9 +9,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/flowpilot/flowpilot/backend/internal/platform/aiclient"
-	"github.com/flowpilot/flowpilot/backend/internal/platform/crypto"
-	"github.com/flowpilot/flowpilot/backend/internal/response"
+	"github.com/zhian9/FlowPilot/backend/internal/platform/aiclient"
+	"github.com/zhian9/FlowPilot/backend/internal/platform/crypto"
+	"github.com/zhian9/FlowPilot/backend/internal/response"
 )
 
 const (

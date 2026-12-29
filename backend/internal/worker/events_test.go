@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowpilot/flowpilot/backend/internal/module/execution"
+	"github.com/zhian9/FlowPilot/backend/internal/module/execution"
 )
 
 func TestWorkerPublishesPipelineEvents(t *testing.T) {

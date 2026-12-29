@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/flowpilot/flowpilot/backend/internal/response"
+	"github.com/zhian9/FlowPilot/backend/internal/response"
 )
 
 func TestWorkflowAPI_PublishedWorkflows(t *testing.T) {

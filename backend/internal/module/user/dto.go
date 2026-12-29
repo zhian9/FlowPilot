@@ -1,6 +1,6 @@
 package user
 
-import "github.com/flowpilot/flowpilot/backend/internal/response"
+import "github.com/zhian9/FlowPilot/backend/internal/response"
 
 // RegisterRequest is the body of POST /auth/register.
 type RegisterRequest struct {

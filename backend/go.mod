@@ -1,4 +1,4 @@
-module github.com/flowpilot/flowpilot/backend
+module github.com/zhian9/FlowPilot/backend
 
 go 1.24.1
 

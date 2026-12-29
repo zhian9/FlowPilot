@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/flowpilot/flowpilot/backend/internal/module/user"
+	"github.com/zhian9/FlowPilot/backend/internal/module/user"
 )
 
 func TestRepoIntegration_PublishedQueries(t *testing.T) {

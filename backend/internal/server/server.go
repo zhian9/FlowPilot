@@ -12,7 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/flowpilot/flowpilot/backend/internal/server/middleware"
+	"github.com/zhian9/FlowPilot/backend/internal/server/middleware"
 )
 
 const (

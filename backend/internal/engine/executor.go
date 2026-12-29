@@ -38,6 +38,7 @@ const (
 	CodeNodeExecutionFailed   = "NODE_EXECUTION_FAILED"
 	CodeModelConfigNotFound   = "MODEL_CONFIG_NOT_FOUND"
 	CodeLLMCallFailed         = "LLM_CALL_FAILED"
+	CodeAgentMaxIterations    = "AGENT_MAX_ITERATIONS"
 	CodeHTTPRequestFailed     = "HTTP_REQUEST_FAILED"
 	CodeSSRFBlocked           = "SSRF_BLOCKED"
 	CodeKnowledgeBaseNotFound = "KNOWLEDGE_BASE_NOT_FOUND"

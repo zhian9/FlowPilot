@@ -86,29 +86,40 @@ func (e *KnowledgeExecutor) Execute(ctx context.Context, req engine.NodeRequest)
 		"scoreThreshold":  cfg.ScoreThreshold,
 	}
 
-	collection, embeddingModelID, found, err := e.kbs.ResolveForRun(ctx, cfg.KnowledgeBaseID, req.OwnerID)
+	output, err := runKnowledgeRetrieval(ctx, e.kbs, e.models, e.embedder, e.vectors, nodeID, cfg.KnowledgeBaseID, req.OwnerID, query, cfg.TopK, cfg.ScoreThreshold)
 	if err != nil {
-		return engine.NodeResult{Input: input}, engine.NewNodeError(
+		return engine.NodeResult{Input: input}, err
+	}
+	return engine.NodeResult{Input: input, Output: output}, nil
+}
+
+// runKnowledgeRetrieval performs the shared vector retrieval used by the
+// knowledge node and the agent knowledge tool. It returns the node output map
+// or a *engine.NodeError (or the raw context error on cancellation/timeout).
+func runKnowledgeRetrieval(ctx context.Context, kbs KnowledgeResolver, models EmbeddingConfigResolver, embedder aiclient.Embedder, vectors VectorSearcher, nodeID string, knowledgeBaseID, ownerID int64, query string, topK int, scoreThreshold float64) (map[string]any, error) {
+	collection, embeddingModelID, found, err := kbs.ResolveForRun(ctx, knowledgeBaseID, ownerID)
+	if err != nil {
+		return nil, engine.NewNodeError(
 			engine.CodeKnowledgeRetrieveFail, fmt.Sprintf("节点 %s 加载知识库失败：%v", nodeID, err), true, err)
 	}
 	if !found {
-		return engine.NodeResult{Input: input}, engine.NewNodeError(
+		return nil, engine.NewNodeError(
 			engine.CodeKnowledgeBaseNotFound,
-			fmt.Sprintf("知识库 %d 不存在或不属于当前用户", cfg.KnowledgeBaseID), false, nil)
+			fmt.Sprintf("知识库 %d 不存在或不属于当前用户", knowledgeBaseID), false, nil)
 	}
 
-	provider, baseURL, modelName, apiKey, dimensions, found, err := e.models.ResolveEmbeddingConfig(ctx, embeddingModelID)
+	provider, baseURL, modelName, apiKey, dimensions, found, err := models.ResolveEmbeddingConfig(ctx, embeddingModelID)
 	if err != nil {
-		return engine.NodeResult{Input: input}, engine.NewNodeError(
+		return nil, engine.NewNodeError(
 			engine.CodeKnowledgeRetrieveFail, fmt.Sprintf("节点 %s 加载嵌入模型配置失败：%v", nodeID, err), true, err)
 	}
 	if !found {
-		return engine.NodeResult{Input: input}, engine.NewNodeError(
+		return nil, engine.NewNodeError(
 			engine.CodeKnowledgeBaseNotFound,
-			fmt.Sprintf("知识库 %d 的嵌入模型配置不存在", cfg.KnowledgeBaseID), false, nil)
+			fmt.Sprintf("知识库 %d 的嵌入模型配置不存在", knowledgeBaseID), false, nil)
 	}
 
-	vectors, err := e.embedder.Embed(ctx, aiclient.EmbedConfig{
+	vecs, err := embedder.Embed(ctx, aiclient.EmbedConfig{
 		Provider:   provider,
 		BaseURL:    baseURL,
 		APIKey:     apiKey,
@@ -117,23 +128,23 @@ func (e *KnowledgeExecutor) Execute(ctx context.Context, req engine.NodeRequest)
 	}, []string{query})
 	if err != nil {
 		if ctx.Err() != nil {
-			return engine.NodeResult{Input: input}, err
+			return nil, err
 		}
-		return engine.NodeResult{Input: input}, engine.NewNodeError(
+		return nil, engine.NewNodeError(
 			engine.CodeKnowledgeRetrieveFail,
 			fmt.Sprintf("知识库检索失败：%s", aiclient.DescribeError(err)), true, err)
 	}
-	if len(vectors) == 0 || len(vectors[0]) == 0 {
-		return engine.NodeResult{Input: input}, engine.NewNodeError(
+	if len(vecs) == 0 || len(vecs[0]) == 0 {
+		return nil, engine.NewNodeError(
 			engine.CodeKnowledgeRetrieveFail, "知识库检索失败：嵌入服务返回空向量", true, nil)
 	}
 
-	points, err := e.vectors.Search(ctx, collection, vectors[0], cfg.TopK, cfg.ScoreThreshold, cfg.KnowledgeBaseID)
+	points, err := vectors.Search(ctx, collection, vecs[0], topK, scoreThreshold, knowledgeBaseID)
 	if err != nil {
 		if ctx.Err() != nil {
-			return engine.NodeResult{Input: input}, err
+			return nil, err
 		}
-		return engine.NodeResult{Input: input}, engine.NewNodeError(
+		return nil, engine.NewNodeError(
 			engine.CodeKnowledgeRetrieveFail, "知识库检索失败：向量检索服务暂时不可用", true, err)
 	}
 	sort.SliceStable(points, func(i, j int) bool { return points[i].Score > points[j].Score })
@@ -158,13 +169,9 @@ func (e *KnowledgeExecutor) Execute(ctx context.Context, req engine.NodeRequest)
 		runes := []rune(contextText)
 		contextText = string(runes[:maxKnowledgeContextRunes]) + "\n...(已截断)"
 	}
-
-	return engine.NodeResult{
-		Input: input,
-		Output: map[string]any{
-			"chunks":  chunks,
-			"context": contextText,
-		},
+	return map[string]any{
+		"chunks":  chunks,
+		"context": contextText,
 	}, nil
 }
 

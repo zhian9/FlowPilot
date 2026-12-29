@@ -77,14 +77,8 @@ func (e *HTTPExecutor) Execute(ctx context.Context, req engine.NodeRequest) (eng
 		return engine.NodeResult{}, engine.NewNodeError(
 			engine.CodeHTTPRequestFailed, fmt.Sprintf("节点 %s 的 URL 求值结果为空", nodeID), false, nil)
 	}
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return engine.NodeResult{}, engine.NewNodeError(
-			engine.CodeHTTPRequestFailed, fmt.Sprintf("节点 %s 的 URL 不合法：%v", nodeID, err), false, err)
-	}
-
-	// Evaluate query parameters.
 	queryValues := make([]evaluatedKV, 0, len(cfg.Query))
+	queryParams := make([]httpRequestParam, 0, len(cfg.Query))
 	for _, q := range cfg.Query {
 		value, nerr := evalTemplate(nodeID, "query."+q.Key, q.Value, req.Scope)
 		if nerr != nil {
@@ -99,14 +93,12 @@ func (e *HTTPExecutor) Execute(ctx context.Context, req engine.NodeRequest) (eng
 			return engine.NodeResult{}, engine.NewNodeError(
 				engine.CodeTemplateResolveError, fmt.Sprintf("节点 %s 的 query.%s 无法转换为字符串", nodeID, q.Key), false, err)
 		}
-		qs := u.Query()
-		qs.Add(q.Key, s)
-		u.RawQuery = qs.Encode()
+		queryParams = append(queryParams, httpRequestParam{Key: q.Key, Value: s})
 	}
 
 	// Evaluate headers.
 	headerValues := make([]evaluatedKV, 0, len(cfg.Headers))
-	hasContentType := false
+	requestHeaders := make([]httpRequestHeader, 0, len(cfg.Headers))
 	for _, h := range cfg.Headers {
 		value, nerr := evalTemplate(nodeID, "headers."+h.Key, h.Value, req.Scope)
 		if nerr != nil {
@@ -117,18 +109,12 @@ func (e *HTTPExecutor) Execute(ctx context.Context, req engine.NodeRequest) (eng
 			return engine.NodeResult{}, engine.NewNodeError(
 				engine.CodeTemplateResolveError, fmt.Sprintf("节点 %s 的 headers.%s 无法转换为字符串", nodeID, h.Key), false, err)
 		}
-		if strings.ContainsAny(s, "\r\n") {
-			return engine.NodeResult{}, engine.NewNodeError(
-				engine.CodeHTTPRequestFailed, fmt.Sprintf("节点 %s 的请求头 %s 包含非法换行符", nodeID, h.Key), false, nil)
-		}
-		if strings.EqualFold(h.Key, "Content-Type") {
-			hasContentType = true
-		}
 		headerValues = append(headerValues, evaluatedKV{Key: h.Key, Value: s})
+		requestHeaders = append(requestHeaders, httpRequestHeader{Key: h.Key, Value: s})
 	}
 
 	// Evaluate body.
-	var bodyReader io.Reader
+	var bodyBytes []byte
 	var inputBody any
 	defaultContentType := ""
 	switch cfg.BodyType {
@@ -149,7 +135,7 @@ func (e *HTTPExecutor) Execute(ctx context.Context, req engine.NodeRequest) (eng
 			return engine.NodeResult{}, engine.NewNodeError(
 				engine.CodeNodeExecutionFailed, fmt.Sprintf("节点 %s 的 JSON body 无法序列化", nodeID), false, err)
 		}
-		bodyReader = bytes.NewReader(encoded)
+		bodyBytes = encoded
 		inputBody = evaluated
 		defaultContentType = "application/json"
 	case definition.BodyTypeText:
@@ -157,7 +143,7 @@ func (e *HTTPExecutor) Execute(ctx context.Context, req engine.NodeRequest) (eng
 		if nerr != nil {
 			return engine.NodeResult{}, nerr
 		}
-		bodyReader = strings.NewReader(s)
+		bodyBytes = []byte(s)
 		inputBody = s
 		defaultContentType = "text/plain; charset=utf-8"
 	case definition.BodyTypeForm:
@@ -179,21 +165,9 @@ func (e *HTTPExecutor) Execute(ctx context.Context, req engine.NodeRequest) (eng
 			}
 			formValues.Add(f.Key, s)
 		}
-		bodyReader = strings.NewReader(formValues.Encode())
+		bodyBytes = []byte(formValues.Encode())
 		inputBody = formInput
 		defaultContentType = "application/x-www-form-urlencoded"
-	}
-
-	httpReq, err := http.NewRequestWithContext(ctx, cfg.Method, u.String(), bodyReader)
-	if err != nil {
-		return engine.NodeResult{}, engine.NewNodeError(
-			engine.CodeHTTPRequestFailed, fmt.Sprintf("节点 %s 构建请求失败：%v", nodeID, err), false, err)
-	}
-	if defaultContentType != "" && !hasContentType {
-		httpReq.Header.Set("Content-Type", defaultContentType)
-	}
-	for _, h := range headerValues {
-		httpReq.Header.Set(h.Key, h.Value.(string))
 	}
 
 	headersInput := make([]map[string]any, 0, len(headerValues))
@@ -212,10 +186,94 @@ func (e *HTTPExecutor) Execute(ctx context.Context, req engine.NodeRequest) (eng
 		"body":    inputBody,
 	}
 
-	start := time.Now()
-	resp, err := e.client.Do(httpReq)
+	output, callErr := executeHTTPRequest(ctx, e.client, nodeID, httpRequestSpec{
+		Method:             cfg.Method,
+		URL:                rawURL,
+		Query:              queryParams,
+		Headers:            requestHeaders,
+		Body:               bodyBytes,
+		DefaultContentType: defaultContentType,
+		FailOnHTTPError:    cfg.FailOnHTTPError,
+		Log:                logf,
+	})
+	if callErr != nil {
+		return engine.NodeResult{Input: recordedInput}, callErr
+	}
+	return engine.NodeResult{Input: recordedInput, Output: output}, nil
+}
+
+type httpRequestParam struct {
+	Key   string
+	Value string
+}
+
+type httpRequestHeader struct {
+	Key   string
+	Value string
+}
+
+type httpRequestSpec struct {
+	Method             string
+	URL                string
+	Query              []httpRequestParam
+	Headers            []httpRequestHeader
+	Body               []byte
+	DefaultContentType string
+	FailOnHTTPError    bool
+	Log                func(level, msg string, fields map[string]any)
+}
+
+// executeHTTPRequest performs the shared HTTP node / agent HTTP tool request:
+// SSRF checks and redirect revalidation are enforced by httpx.Client, the
+// response body is capped at 1MB, and errors are mapped to node error codes.
+func executeHTTPRequest(ctx context.Context, client *httpx.Client, nodeID string, spec httpRequestSpec) (map[string]any, error) {
+	if strings.TrimSpace(spec.URL) == "" {
+		return nil, engine.NewNodeError(
+			engine.CodeHTTPRequestFailed, fmt.Sprintf("节点 %s 的 URL 求值结果为空", nodeID), false, nil)
+	}
+	u, err := url.Parse(spec.URL)
 	if err != nil {
-		return engine.NodeResult{Input: recordedInput}, mapHTTPError(nodeID, err)
+		return nil, engine.NewNodeError(
+			engine.CodeHTTPRequestFailed, fmt.Sprintf("节点 %s 的 URL 不合法：%v", nodeID, err), false, err)
+	}
+	if len(spec.Query) > 0 {
+		qs := u.Query()
+		for _, q := range spec.Query {
+			qs.Add(q.Key, q.Value)
+		}
+		u.RawQuery = qs.Encode()
+	}
+
+	var bodyReader io.Reader
+	if spec.Body != nil {
+		bodyReader = bytes.NewReader(spec.Body)
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, spec.Method, u.String(), bodyReader)
+	if err != nil {
+		return nil, engine.NewNodeError(
+			engine.CodeHTTPRequestFailed, fmt.Sprintf("节点 %s 构建请求失败：%v", nodeID, err), false, err)
+	}
+	hasContentType := false
+	for _, h := range spec.Headers {
+		if strings.ContainsAny(h.Value, "\r\n") {
+			return nil, engine.NewNodeError(
+				engine.CodeHTTPRequestFailed, fmt.Sprintf("节点 %s 的请求头 %s 包含非法换行符", nodeID, h.Key), false, nil)
+		}
+		if strings.EqualFold(h.Key, "Content-Type") {
+			hasContentType = true
+		}
+	}
+	if spec.DefaultContentType != "" && !hasContentType {
+		httpReq.Header.Set("Content-Type", spec.DefaultContentType)
+	}
+	for _, h := range spec.Headers {
+		httpReq.Header.Set(h.Key, h.Value)
+	}
+
+	start := time.Now()
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return nil, mapHTTPError(nodeID, err)
 	}
 	defer func() {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
@@ -225,9 +283,9 @@ func (e *HTTPExecutor) Execute(ctx context.Context, req engine.NodeRequest) (eng
 	data, err := io.ReadAll(io.LimitReader(resp.Body, httpMaxResponseBytes+1))
 	if err != nil {
 		if ctx.Err() != nil {
-			return engine.NodeResult{Input: recordedInput}, err
+			return nil, err
 		}
-		return engine.NodeResult{Input: recordedInput}, engine.NewNodeError(
+		return nil, engine.NewNodeError(
 			engine.CodeHTTPRequestFailed, fmt.Sprintf("读取 HTTP 响应失败：%s", truncateRunes(err.Error(), httpMaxErrorRunes)), true, err)
 	}
 	truncated := len(data) > httpMaxResponseBytes
@@ -259,29 +317,31 @@ func (e *HTTPExecutor) Execute(ctx context.Context, req engine.NodeRequest) (eng
 		bodyValue = string(data)
 	}
 
-	if cfg.FailOnHTTPError && resp.StatusCode >= 400 {
+	if spec.FailOnHTTPError && resp.StatusCode >= 400 {
 		retryable := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
-		logf("warn", "HTTP 请求返回错误状态码", map[string]any{
-			"statusCode": resp.StatusCode,
-			"durationMs": time.Since(start).Milliseconds(),
-		})
-		return engine.NodeResult{Input: recordedInput}, engine.NewNodeError(
+		if spec.Log != nil {
+			spec.Log("warn", "HTTP 请求返回错误状态码", map[string]any{
+				"statusCode": resp.StatusCode,
+				"durationMs": time.Since(start).Milliseconds(),
+			})
+		}
+		return nil, engine.NewNodeError(
 			engine.CodeHTTPRequestFailed, fmt.Sprintf("HTTP 请求失败：状态码 %d", resp.StatusCode), retryable, nil)
 	}
 
-	logf("info", "HTTP 请求完成", map[string]any{
-		"statusCode": resp.StatusCode,
-		"durationMs": time.Since(start).Milliseconds(),
-		"truncated":  truncated,
-	})
-
-	output := map[string]any{
+	if spec.Log != nil {
+		spec.Log("info", "HTTP 请求完成", map[string]any{
+			"statusCode": resp.StatusCode,
+			"durationMs": time.Since(start).Milliseconds(),
+			"truncated":  truncated,
+		})
+	}
+	return map[string]any{
 		"statusCode": resp.StatusCode,
 		"headers":    responseHeaders,
 		"body":       bodyValue,
 		"truncated":  truncated,
-	}
-	return engine.NodeResult{Input: recordedInput, Output: output}, nil
+	}, nil
 }
 
 func mapHTTPError(nodeID string, err error) *engine.NodeError {

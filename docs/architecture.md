@@ -282,24 +282,57 @@ type Embedder interface {
 ## 7. 知识库流水线
 
 ```
-上传（≤20MB，txt/md/pdf）
-  → 校验扩展名、大小、内容非空
-  → MinIO PutObject: kb/{kbId}/{uuid}{ext}（文本粘贴则只存 DB 文本到对象存储文本）
+上传（≤20MB，.txt/.md/.pdf）或粘贴文本
+  → 校验扩展名、大小、名称/内容非空
+  → MinIO PutObject：文件 kb/{kbId}/{uuid}{ext}；文本 kb/{kbId}/text/{uuid}.txt
   → INSERT kb_documents(status=pending) → XADD flowpilot:stream:docs {documentId}
   → 返回 201
 
-DocWorker（消费组 doc-workers）
-  → status=processing
-  → 读取对象（pdf 用纯 Go 文本提取库，具体选型 P4 阶段验证后锁定）
-  → 规范化文本（统一换行、去控制字符）→ 切分（chunkSize/chunkOverlap，优先在段落/句末断开）
-  → 分批（16 片/批）调用 Embedder
-  → 事务：写 kb_chunks；Qdrant Upsert（point id = chunk id，payload 含 kb_id/document_id/chunk_index/document_name/content）
-  → status=ready，chunk_count=N；任一环节失败 → status=failed + error_message（已写入的 Qdrant 点尽力清理）
+DocWorker（消费组 doc-workers，租约 flowpilot:lease:doc:{id}）
+  → pending→processing
+  → 读取 MinIO 对象 → 解析（txt/md 直接读；pdf 见 7.1）→ 规范化
+  → 切分（7.2）→ 16 片/批调用 Embedder
+  → 先按 document_id 删除旧 Qdrant 点 → 事务内删旧分片 + 插入 kb_chunks
+  → Qdrant Upsert（point id = chunk_id，payload 见 7.3）
+  → status=ready，chunk_count=N；任一环节失败 → 清理已写数据、status=failed + error_message
 ```
 
-- 删除文档：先删 Qdrant 中 `document_id` 过滤的点，再删对象存储对象，再删 DB（级联删 chunks），最后异步/同步更新 KB。
-- 检索输出 `context` 的拼接格式：`[1] (来源: {documentName}#{chunkIndex})\n{content}\n\n[2] ...`，便于直接注入 LLM 提示词。
-- 切分与向量化细节在 P4 阶段实现时补充到本节；本阶段只锁定数据流与状态机。
+### 7.1 解析与规范化
+
+- `.txt` / `.md` 直接读取；`.pdf` 使用纯 Go 库 `github.com/ledongthuc/pdf`（无 CGO，要求 Go ≥ 1.24.1）。限制 ≤200 页、提取文本 ≤2,000,000 字符；扫描版或无文本 →「未提取到文本（可能是扫描版 PDF）」；解析器 panic 用 `recover` 转为「PDF 解析失败：文件格式异常」。
+- 规范化：非法 UTF-8 字节替换为空；`
+` / `` → `
+`；去控制字符（保留 `
+`、`	`）与 BOM/零宽空格；去首尾空白；空文本报错。
+
+### 7.2 切分算法
+
+- 按 Unicode 字符（rune）切分：每片 ≤ `chunkSize` rune，相邻片重叠 `overlap` rune（`100 ≤ chunkSize ≤ 2000`，`0 ≤ overlap ≤ chunkSize/2`）。
+- 从 `pos` 取窗口 `[pos, pos+chunkSize)`；若未到文本末尾，在 `[pos+minChunk, pos+chunkSize)` 内从后向前找最佳断点，优先级：① 段落边界 `
+
+`（在第二个 `
+` 之后断开）；② 句末标点 `。！？.!?；;`（标点之后）；③ 换行 `
+`；④ 任意空白；⑤ 都没有则硬切到 `chunkSize`。其中 `minChunk = max(chunkSize/4, overlap+1, 1)`。
+- 每片 `TrimSpace`，空片丢弃；下一片起点 `next = max(end - overlap, pos + 1)`（`overlap=0` 时不重叠）。
+- 分片文本写 `kb_chunks`（`char_count` 按 rune 计，为分片文本事实来源）；向量按每批 16 片调用 Embedder（不向上游传 `dimensions`，本地校验返回维度等于知识库 `dimensions`）。
+
+### 7.3 向量存取（Qdrant HTTP REST，复用 `QDRANT_URL`）
+
+- 集合 `kb_{id}`：`PUT /collections/{name}`（`vectors: {size, distance: Cosine}`）；为 `kb_id`、`document_id` 建立 integer payload 索引（`PUT /collections/{name}/index?wait=true`）。Qdrant 创建失败返回 `50301` 并删除已插入的知识库记录。
+- Upsert：`PUT /collections/{name}/points?wait=true`，point id = `kb_chunks.id`，payload：`kb_id / document_id / chunk_id / chunk_index / document_name / content / char_count`。
+- 删除文档：`POST /collections/{name}/points/delete?wait=true`（filter `must match document_id`）；删除知识库：`DELETE /collections/{name}`（404 视为已删除）。
+- 检索：`POST /collections/{name}/points/search`（vector、limit=topK、with_payload、score_threshold、filter `must match kb_id`）。
+- 第一版不引入 gRPC 客户端，不新增环境变量。
+
+### 7.4 失败处理、幂等与输出
+
+- 处理前先按 `document_id` 删除旧点（重跑幂等）；`kb_chunks` 删旧插新在 DB 事务内，Qdrant upsert 在事务外（不在事务内调用外部服务）。失败时尽力清理已写分片与 Qdrant 点，文档置 `failed`，`error_message` 为中文可读原因（≤1000 字符，不含密钥）。
+- 删除文档：Qdrant 点 → MinIO 对象 → DB（级联 chunks）；删除知识库：Qdrant 集合 → MinIO 前缀 `kb/{id}/` → DB。外部删除失败记日志并尽力继续。
+- 检索输出 `context`：`[{i}] (来源: {documentName}#{chunkIndex})
+{content}`，条目间以 `
+
+` 分隔，总长超过 8000 字符截断并追加 `
+...(已截断)`，便于直接注入 LLM 提示词。
 
 ## 8. 数据存储职责划分
 

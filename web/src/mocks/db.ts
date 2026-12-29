@@ -6,7 +6,13 @@
  * - 该存储与后端数据库无关，不代表真实表结构；
  * - 存储中的 apiKey / password 为明文，仅存在于浏览器本地 Mock，不得用于任何真实凭据。
  */
-import type { ModelKind, ModelProvider, UserRole } from '@/api/types'
+import type {
+  ModelKind,
+  ModelProvider,
+  UserRole,
+  WorkflowDefinitionJson,
+  WorkflowStatus,
+} from '@/api/types'
 import { MOCK_DEMO_ACCOUNT } from '@/lib/env'
 
 export interface MockUserRecord {
@@ -43,14 +49,45 @@ export interface MockModelConfigRecord {
   updatedAt: string
 }
 
+export interface MockWorkflowRecord {
+  id: number
+  userId: number
+  name: string
+  description: string
+  status: WorkflowStatus
+  publishedVersion: number | null
+  draftRevision: number
+  draftDefinition: WorkflowDefinitionJson
+  draftUpdatedAt: string
+  deleted: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface MockWorkflowVersionRecord {
+  id: number
+  workflowId: number
+  userId: number
+  /** 版本号：按工作流从 1 递增，不复用 */
+  version: number
+  changelog: string
+  definition: WorkflowDefinitionJson
+  createdBy: number
+  createdAt: string
+}
+
 export interface MockDb {
   nextId: {
     user: number
     modelConfig: number
+    workflow: number
+    workflowVersion: number
   }
   users: MockUserRecord[]
   refreshTokens: MockRefreshTokenRecord[]
   modelConfigs: MockModelConfigRecord[]
+  workflows: MockWorkflowRecord[]
+  workflowVersions: MockWorkflowVersionRecord[]
 }
 
 const STORAGE_KEY = 'flowpilot.mock.db.v1'
@@ -60,7 +97,7 @@ let memoryFallback: MockDb | null = null
 function createSeedDb(): MockDb {
   const now = new Date().toISOString()
   return {
-    nextId: { user: 2, modelConfig: 1 },
+    nextId: { user: 2, modelConfig: 1, workflow: 1, workflowVersion: 1 },
     users: [
       {
         id: 1,
@@ -75,6 +112,8 @@ function createSeedDb(): MockDb {
     ],
     refreshTokens: [],
     modelConfigs: [],
+    workflows: [],
+    workflowVersions: [],
   }
 }
 
@@ -90,13 +129,23 @@ function isMockDb(value: unknown): value is MockDb {
   )
 }
 
+/** 兼容旧版本 Mock 数据：补齐新增的集合与自增 ID 字段。 */
+function hydrateDb(db: MockDb): MockDb {
+  db.workflows = Array.isArray(db.workflows) ? db.workflows : []
+  db.workflowVersions = Array.isArray(db.workflowVersions) ? db.workflowVersions : []
+  db.nextId.workflow = typeof db.nextId.workflow === 'number' ? db.nextId.workflow : 1
+  db.nextId.workflowVersion =
+    typeof db.nextId.workflowVersion === 'number' ? db.nextId.workflowVersion : 1
+  return db
+}
+
 export function readMockDb(): MockDb {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY)
     if (raw) {
       const parsed: unknown = JSON.parse(raw)
       if (isMockDb(parsed)) {
-        return parsed
+        return hydrateDb(parsed)
       }
     }
   } catch {

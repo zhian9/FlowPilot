@@ -1,0 +1,300 @@
+import { useReactFlow } from '@xyflow/react'
+import { Loader2, TriangleAlert } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { toast } from 'sonner'
+
+import {
+  ERROR_CODES,
+  getErrorMessage,
+  isApiError,
+  workflowsApi,
+  type WorkflowDetail,
+} from '@/api'
+import { Button } from '@/components/ui/button'
+
+import {
+  assertWorkflowDefinition,
+  extractValidationErrors,
+  type NodeType,
+} from '../definition'
+import { AUTOSAVE_DELAY_MS } from './constants'
+import { EditorToolbar } from './EditorToolbar'
+import { FlowCanvas } from './FlowCanvas'
+import { NodeConfigPanel } from './NodeConfigPanel'
+import { NodePalette } from './NodePalette'
+import { useEditorStore } from './store'
+import { useAutosave } from './useAutosave'
+import { ValidationPanel, type ValidationRow } from './ValidationPanel'
+
+interface EditorWorkspaceProps {
+  workflow: WorkflowDetail
+}
+
+/**
+ * 编辑器主体（位于 ReactFlowProvider 内）：
+ * 工具栏 + 节点面板 + 画布 + 校验面板 + 配置面板；负责保存（手动/自动）、校验、冲突重载与快捷键。
+ */
+export function EditorWorkspace({ workflow }: EditorWorkspaceProps) {
+  const navigate = useNavigate()
+  const { fitView, screenToFlowPosition } = useReactFlow()
+  const canvasContainerRef = useRef<HTMLDivElement | null>(null)
+
+  const [validationPanelOpen, setValidationPanelOpen] = useState(false)
+  const [validating, setValidating] = useState(false)
+  const [reloading, setReloading] = useState(false)
+
+  const saveState = useEditorStore((state) => state.saveState)
+  const saveError = useEditorStore((state) => state.saveError)
+  const conflictMessage = useEditorStore((state) => state.conflictMessage)
+
+  const workflowId = workflow.id
+
+  const saveDraft = useCallback(
+    async (options?: { silent?: boolean }) => {
+      const state = useEditorStore.getState()
+      if (state.revision === null || state.saveState === 'saving' || state.saveState === 'conflict') {
+        return null
+      }
+      const seqAtStart = state.beginSave()
+      if (seqAtStart === null) return null
+
+      try {
+        const result = await workflowsApi.saveDraft(workflowId, {
+          definition: state.toDefinitionJson(),
+          revision: state.revision,
+        })
+        useEditorStore.getState().saveSucceeded(seqAtStart, result)
+        if (!options?.silent) {
+          if (result.validation.valid) {
+            toast.success('草稿已保存，校验通过')
+          } else {
+            toast.warning(`草稿已保存，发现 ${result.validation.errors.length} 个校验问题`)
+            setValidationPanelOpen(true)
+          }
+        }
+        return result
+      } catch (error) {
+        if (isApiError(error) && error.code === ERROR_CODES.REVISION_CONFLICT) {
+          useEditorStore.getState().saveConflict(error.message)
+          toast.error('草稿修订冲突，已停止自动保存')
+        } else if (isApiError(error) && error.code === ERROR_CODES.WORKFLOW_INVALID) {
+          useEditorStore.getState().saveFailed(error.message, extractValidationErrors(error.data))
+          setValidationPanelOpen(true)
+          toast.error(error.message)
+        } else {
+          const message = getErrorMessage(error, '保存草稿失败')
+          useEditorStore.getState().saveFailed(message)
+          toast.error(message)
+        }
+        return null
+      }
+    },
+    [workflowId],
+  )
+
+  const autosave = useCallback(() => saveDraft({ silent: true }), [saveDraft])
+  useAutosave(autosave, AUTOSAVE_DELAY_MS)
+
+  const handleManualSave = useCallback(() => {
+    void saveDraft()
+  }, [saveDraft])
+
+  const handleValidate = useCallback(async () => {
+    if (validating) return
+    setValidating(true)
+    try {
+      const result = await workflowsApi.validate(workflowId, {
+        definition: useEditorStore.getState().toDefinitionJson(),
+      })
+      useEditorStore.getState().applyValidation(result)
+      setValidationPanelOpen(true)
+      if (result.valid) {
+        toast.success('校验通过')
+      } else {
+        toast.error(`发现 ${result.errors.length} 个校验问题`)
+      }
+    } catch (error) {
+      toast.error(getErrorMessage(error, '校验请求失败，请稍后重试'))
+    } finally {
+      setValidating(false)
+    }
+  }, [validating, workflowId])
+
+  const handleReloadFromServer = useCallback(async () => {
+    if (reloading) return
+    setReloading(true)
+    try {
+      const draft = await workflowsApi.getDraft(workflowId)
+      assertWorkflowDefinition(draft.definition)
+      useEditorStore.getState().loadGraph(draft.definition, draft.revision)
+      setValidationPanelOpen(false)
+      toast.success('已重新加载服务端草稿')
+    } catch (error) {
+      toast.error(getErrorMessage(error, '重新加载草稿失败'))
+    } finally {
+      setReloading(false)
+    }
+  }, [reloading, workflowId])
+
+  const hasUnsavedChanges = useCallback(() => {
+    const state = useEditorStore.getState()
+    return state.dirty || state.saveState === 'saving'
+  }, [])
+
+  const handleBack = useCallback(() => {
+    if (
+      hasUnsavedChanges() &&
+      !window.confirm('有尚未保存的更改，确定离开编辑器吗？未保存的修改将丢失。')
+    ) {
+      return
+    }
+    navigate('/workflows')
+  }, [hasUnsavedChanges, navigate])
+
+  // 关闭/刷新页面时提示未保存更改
+  useEffect(() => {
+    const handler = (event: BeforeUnloadEvent) => {
+      if (hasUnsavedChanges()) {
+        event.preventDefault()
+        event.returnValue = ''
+      }
+    }
+    window.addEventListener('beforeunload', handler)
+    return () => window.removeEventListener('beforeunload', handler)
+  }, [hasUnsavedChanges])
+
+  // Ctrl+S / Cmd+S 手动保存
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's') return
+      event.preventDefault()
+      void saveDraft()
+    }
+    window.addEventListener('keydown', handler)
+    return () => window.removeEventListener('keydown', handler)
+  }, [saveDraft])
+
+  const handlePaletteAdd = (type: NodeType) => {
+    const rect = canvasContainerRef.current?.getBoundingClientRect()
+    const centerX = rect ? rect.left + rect.width / 2 : window.innerWidth / 2
+    const centerY = rect ? rect.top + rect.height / 2 : window.innerHeight / 2
+    const center = screenToFlowPosition({ x: centerX, y: centerY })
+    const base = { x: center.x - 108, y: center.y - 40 }
+    const existing = useEditorStore.getState().nodes
+    const overlaps = (point: { x: number; y: number }) =>
+      existing.some(
+        (node) => Math.abs(node.position.x - point.x) < 230 && Math.abs(node.position.y - point.y) < 130,
+      )
+    // 从视口中心开始按螺旋方式找一个不与现有节点重叠的位置
+    let position = base
+    let step = 0
+    while (overlaps(position) && step < 16) {
+      step += 1
+      const angle = step * 0.9
+      position = {
+        x: base.x + Math.cos(angle) * step * 70,
+        y: base.y + Math.sin(angle) * step * 50,
+      }
+    }
+    useEditorStore.getState().addNode(type, position)
+  }
+
+  const handleLocate = (row: ValidationRow) => {
+    if (row.nodeId) {
+      useEditorStore.getState().focusNode(row.nodeId)
+      void fitView({ nodes: [{ id: row.nodeId }], padding: 0.6, duration: 300, maxZoom: 1.1 })
+      return
+    }
+    if (row.edgeId) {
+      const edge = useEditorStore.getState().edges.find((item) => item.id === row.edgeId)
+      useEditorStore.getState().focusEdge(row.edgeId)
+      if (edge) {
+        void fitView({
+          nodes: [{ id: edge.source }, { id: edge.target }],
+          padding: 0.6,
+          duration: 300,
+          maxZoom: 1.1,
+        })
+      }
+    }
+  }
+
+  return (
+    <div className="flex h-screen min-w-[1100px] flex-col overflow-hidden bg-background">
+      <EditorToolbar
+        workflowName={workflow.name}
+        workflowStatus={workflow.status}
+        onBack={handleBack}
+        onSave={handleManualSave}
+        onValidate={() => void handleValidate()}
+        validating={validating}
+        validationPanelOpen={validationPanelOpen}
+        onToggleValidationPanel={() => setValidationPanelOpen((open) => !open)}
+      />
+
+      {saveState === 'conflict' ? (
+        <div
+          role="alert"
+          className="flex items-center gap-3 border-b border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm text-amber-900 dark:text-amber-200"
+          data-testid="editor-conflict-banner"
+        >
+          <TriangleAlert className="h-4 w-4 shrink-0" />
+          <span className="min-w-0 flex-1">
+            {conflictMessage ?? '草稿已在其他地方被修改'}。已停止自动保存，避免覆盖他人修改；请重新加载服务端草稿（会放弃本地未保存的修改）。
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => void handleReloadFromServer()}
+            disabled={reloading}
+            data-testid="editor-reload-draft"
+          >
+            {reloading ? <Loader2 className="animate-spin" /> : null}
+            重新加载服务端草稿
+          </Button>
+        </div>
+      ) : null}
+
+      {saveState === 'error' ? (
+        <div
+          role="alert"
+          className="flex items-center gap-3 border-b border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-destructive"
+        >
+          <TriangleAlert className="h-4 w-4 shrink-0" />
+          <span className="min-w-0 flex-1">保存失败：{saveError ?? '未知错误'}</span>
+          <Button type="button" size="sm" variant="outline" onClick={handleManualSave}>
+            重试保存
+          </Button>
+        </div>
+      ) : null}
+
+      <div className="flex min-h-0 flex-1">
+        <aside className="w-56 shrink-0 overflow-y-auto border-r bg-muted/20" aria-label="节点面板">
+          <NodePalette onAdd={handlePaletteAdd} />
+        </aside>
+
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className="relative min-h-0 flex-1 overflow-hidden">
+            <FlowCanvas containerRef={canvasContainerRef} />
+          </div>
+          {validationPanelOpen ? (
+            <ValidationPanel
+              className="h-52 shrink-0 border-t"
+              onLocate={handleLocate}
+              onClose={() => setValidationPanelOpen(false)}
+            />
+          ) : null}
+        </div>
+
+        <aside
+          className="w-[340px] shrink-0 overflow-y-auto border-l bg-background"
+          aria-label="节点配置面板"
+        >
+          <NodeConfigPanel workflow={workflow} />
+        </aside>
+      </div>
+    </div>
+  )
+}

@@ -7,6 +7,7 @@ import { ModelConfigsPage } from '@/features/model-configs/ModelConfigsPage'
 import { NotFoundPage } from '@/features/not-found/NotFoundPage'
 import { PublishedPage } from '@/features/published/PublishedPage'
 import { RunsPage } from '@/features/runs/RunsPage'
+import { WorkflowEditorPage } from '@/features/workflow/editor/WorkflowEditorPage'
 import { WorkflowsPage } from '@/features/workflows/WorkflowsPage'
 import { AppLayout } from '@/layouts/AppLayout'
 import { AuthLayout } from '@/layouts/AuthLayout'
@@ -43,6 +44,8 @@ export const router = createBrowserRouter([
           { path: 'models', element: <ModelConfigsPage /> },
         ],
       },
+      // 编辑器使用全屏布局（不套 AppLayout）
+      { path: '/workflows/:id/edit', element: <WorkflowEditorPage /> },
     ],
   },
   { path: '*', element: <NotFoundPage /> },

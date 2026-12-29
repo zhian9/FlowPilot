@@ -23,6 +23,7 @@ import {
 } from '@/api/types'
 
 import { readMockDb, writeMockDb, type MockDb, type MockModelConfigRecord, type MockUserRecord } from './db'
+import { workflowHandlers } from './workflowHandlers'
 import {
   fail,
   isNonEmptyString,
@@ -595,4 +596,7 @@ export const handlers = [
   handleUpdateModelConfig(),
   handleDeleteModelConfig(),
   handleTestModelConfig(),
+
+  // 工作流
+  ...workflowHandlers,
 ]

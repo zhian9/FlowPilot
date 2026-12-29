@@ -274,6 +274,33 @@ pnpm test:e2e                           # 自动启动 Vite（127.0.0.1:5173，V
 - 自查中修正的两处 TS 类型宽松问题：`RunDetail.output` 由可选改为必填可空（`Record<string, unknown> | null`）；`ErrorEnvelope.requestId` 由可选改为必填（与 Envelope 一致）。
 - `features/workflow/definition/types.ts` 与 `constants.ts` 已逐项核对 `workflow-engine.md` 第 2～8、10 节：6 种节点类型、各类型 config 字段与可选性、retry 仅 llm/http/knowledge、handle（in / out / true / false）、默认超时、条件运算符 14 种（is_empty / is_not_empty 无右值）、模板路径语法、29 个校验错误码、14 个运行时错误码与全部限制常量一致；`end.outputs` 引用按支配（dominance，e63c4ae）规则实现（`definition/dominance.ts`）。
 
+## 容器构建（Dockerfile + Nginx）
+
+> 说明：本机当前未安装 Docker，**尚未实际构建 / 运行验证**；以下容器化文件按 `docs/architecture.md` 第 11 节部署拓扑编写，Docker 就绪后由总体 Agent 统一 `docker compose build` 验证。
+
+- 文件：`web/Dockerfile`（多阶段：`node:22-alpine` + `pnpm@11.10.0` 构建 → `nginx:1.27-alpine` 运行）、`web/nginx.conf`（只含 `server` 块，覆盖镜像默认 `/etc/nginx/conf.d/default.conf`）、`web/.dockerignore`。
+- 在仓库根目录构建（构建上下文为 `web/`）：
+  ```bash
+  docker build -f web/Dockerfile -t flowpilot-web ./web
+  # 可选构建参数（默认值即适合容器内同源部署）：
+  docker build -f web/Dockerfile \
+    --build-arg VITE_API_BASE_URL= \
+    --build-arg VITE_USE_MOCK=false \
+    -t flowpilot-web ./web
+  ```
+- 构建参数：
+  - `VITE_API_BASE_URL`：默认空字符串 → 前端使用同源 `/api/v1`（由 Nginx 反代到 `http://backend:8080`）；
+  - `VITE_USE_MOCK`：默认且**生产镜像必须为 `false`**（关闭 MSW Mock，不启动 Service Worker；Dockerfile 默认即 `false`）。
+- 与 Docker Compose 的约定：
+  - Web 容器暴露 **80** 端口（`EXPOSE 80`）；后端服务名为 **`backend`**、容器端口 **8080**；
+  - Nginx `/api/` → `http://backend:8080`（`proxy_pass` 不带 URI，`/api/v1/...` 路径原样转发），`proxy_read_timeout 300s`；
+  - SSE 专用正则 location `^/api/v1/runs/[0-9]+/events$`（正则优先级高于普通前缀 `/api/`）：`proxy_http_version 1.1`、`Connection ""`、`proxy_buffering off`、`proxy_cache off`、`proxy_request_buffering off`、`gzip off`、`proxy_read_timeout 3600s`，并附加 `X-Accel-Buffering: no`；
+  - `client_max_body_size 25m`（覆盖知识库文档上传 ≤20MB 的 multipart 开销）；
+  - `/assets/` 带哈希产物长缓存（`immutable`），`/index.html` `no-cache`，其余路径 `try_files $uri $uri/ /index.html` 做 SPA 回退；
+  - 基础安全头：`X-Content-Type-Options: nosniff`、`X-Frame-Options: SAMEORIGIN`、`Referrer-Policy: strict-origin-when-cross-origin`；静态资源启用 gzip；
+  - 镜像自带 `HEALTHCHECK`（busybox `wget` 请求 `/`）。
+- 本地无 Docker 时已做的静态检查：`VITE_API_BASE_URL= VITE_USE_MOCK=false pnpm run build` 通过（验证生产构建参数组合与同源 API 基地址）；Dockerfile 所有 `COPY` 源文件均已确认存在于 `web/`；`nginx.conf` 仅含 `server` 块并完成括号/分号静态检查。`docker build`、`nginx -t` 及容器内运行尚未执行。
+
 ## 变更约定
 
 - 接口契约以 `docs/api/openapi.yaml` 为准；发现缺字段/有误先通知总体 Agent 改 `docs/`，再同步 `src/api/types.ts`。

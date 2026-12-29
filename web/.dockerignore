@@ -1,0 +1,45 @@
+# 构建上下文为 web/；以下内容不会被发送到 Docker daemon，也不进入镜像
+
+# 依赖与构建产物（在镜像内重新安装/构建）
+node_modules
+dist
+coverage
+.vite
+*.tsbuildinfo
+
+# 本地环境变量与密钥（镜像通过构建参数注入 VITE_*；生产 VITE_USE_MOCK 固定 false）
+.env
+.env.*
+**/.env
+**/.env.*
+
+# 测试与端到端测试产物（e2e 不参与镜像构建）
+e2e
+playwright.config.ts
+vitest.config.ts
+test-results
+playwright-report
+blob-report
+playwright
+**/test-results
+**/playwright-report
+
+# 文档与版本库元数据
+README.md
+.git
+.gitignore
+.gitattributes
+.editorconfig
+*.md
+
+# 编辑器 / 系统文件
+.vscode
+.idea
+.DS_Store
+Thumbs.db
+
+# 日志与临时文件
+*.log
+npm-debug.log*
+pnpm-debug.log*
+tmp

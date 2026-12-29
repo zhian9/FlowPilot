@@ -1,0 +1,1838 @@
+openapi: 3.0.3
+info:
+  title: FlowPilot API
+  version: 1.0.0
+  description: |
+    FlowPilot 后端 API 契约（字段级唯一来源）。
+
+    - 统一约定、业务错误码、业务规则、SSE 事件、权限矩阵、前端消费约定见同目录 `README.md`。
+    - 工作流定义数据结构与执行语义见 `../workflow-engine.md`。
+    - 除 `/healthz`、`/readyz` 外，所有接口返回统一信封 `{ code, message, data, requestId }`，成功时 `code = 0`。
+    - 错误响应使用 `ErrorResponse`（或 `WorkflowInvalidResponse`，其 `data.errors` 为工作流校验错误列表）。
+servers:
+  - url: /
+    description: 当前部署地址（本地开发为 http://localhost:8080）
+security:
+  - bearerAuth: []
+tags:
+  - name: Auth
+    description: 认证（注册、登录、刷新、登出、微信登录）
+  - name: Users
+    description: 当前用户资料
+  - name: ModelConfigs
+    description: 模型配置（对话 / 向量）
+  - name: Workflows
+    description: 工作流管理与版本
+  - name: Runs
+    description: 运行创建、查询、日志、SSE、取消
+  - name: PublishedWorkflows
+    description: 已发布工作流（运行端）
+  - name: KnowledgeBases
+    description: 知识库与文档
+  - name: Health
+    description: 健康检查
+
+paths:
+  /healthz:
+    get:
+      tags: [Health]
+      summary: 进程存活检查
+      security: []
+      responses:
+        '200':
+          description: 进程存活（不套信封）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HealthStatus' }
+
+  /readyz:
+    get:
+      tags: [Health]
+      summary: 依赖就绪检查
+      security: []
+      responses:
+        '200':
+          description: 全部依赖正常（不套信封）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReadyzStatus' }
+        '503':
+          description: 任一依赖不可用
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReadyzStatus' }
+
+  /api/v1/auth/register:
+    post:
+      tags: [Auth]
+      summary: 注册
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterRequest' }
+      responses:
+        '201':
+          description: 注册成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      summary: 账号密码登录
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200':
+          description: 登录成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenPairResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /api/v1/auth/refresh:
+    post:
+      tags: [Auth]
+      summary: 刷新令牌（轮换，旧 refreshToken 立即失效）
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefreshRequest' }
+      responses:
+        '200':
+          description: 新的 TokenPair
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenPairResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/v1/auth/logout:
+    post:
+      tags: [Auth]
+      summary: 退出登录（吊销当前 refreshToken）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefreshRequest' }
+      responses:
+        '200':
+          description: 已退出
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NullDataResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/v1/auth/wechat/login:
+    post:
+      tags: [Auth]
+      summary: 微信小程序 code 登录（暂缓）
+      description: |
+        第一版不实现（微信小程序暂缓），契约保留：该接口固定返回 50301。
+        恢复实现时为 wx.login 的 code 换取 openid 登录；未配置微信凭据时返回 50301，
+        小程序应使用账号密码登录降级。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WechatLoginRequest' }
+      responses:
+        '200':
+          description: 登录成功（首次登录自动创建用户并绑定 openid）
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenPairResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /api/v1/users/me:
+    get:
+      tags: [Users]
+      summary: 当前用户
+      responses:
+        '200':
+          description: 当前用户
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/User' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    patch:
+      tags: [Users]
+      summary: 修改当前用户资料
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateMeRequest' }
+      responses:
+        '200':
+          description: 更新后的用户
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/v1/model-configs:
+    get:
+      tags: [ModelConfigs]
+      summary: 模型配置列表（不分页，按 createdAt 升序）
+      parameters:
+        - name: kind
+          in: query
+          schema: { type: string, enum: [chat, embedding] }
+      responses:
+        '200':
+          description: 模型配置列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/ModelConfig' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [ModelConfigs]
+      summary: 创建模型配置
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateModelConfigRequest' }
+      responses:
+        '201':
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/ModelConfig' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/v1/model-configs/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    get:
+      tags: [ModelConfigs]
+      summary: 模型配置详情
+      responses:
+        '200':
+          description: 模型配置
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/ModelConfig' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [ModelConfigs]
+      summary: 修改模型配置（apiKey 省略或 null 表示不变）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateModelConfigRequest' }
+      responses:
+        '200':
+          description: 更新后的模型配置
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/ModelConfig' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+    delete:
+      tags: [ModelConfigs]
+      summary: 删除模型配置（被知识库引用时返回 40901）
+      responses:
+        '200':
+          description: 已删除
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NullDataResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/v1/model-configs/{id}/test:
+    post:
+      tags: [ModelConfigs]
+      summary: 连通性测试（测试失败也是 HTTP 200，ok=false）
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: 测试结果
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/ModelConfigTestResult' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/workflows:
+    get:
+      tags: [Workflows]
+      summary: 我的工作流列表（按 updatedAt 倒序）
+      parameters:
+        - name: keyword
+          in: query
+          description: 按名称模糊匹配
+          schema: { type: string, maxLength: 100 }
+        - name: status
+          in: query
+          schema: { type: string, enum: [draft, published] }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 工作流分页列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/WorkflowSummaryPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [Workflows]
+      summary: 创建工作流（definition 缺省时生成默认 start → end 定义）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateWorkflowRequest' }
+      responses:
+        '201':
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/WorkflowDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/v1/workflows/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    get:
+      tags: [Workflows]
+      summary: 工作流详情（含草稿 inputSchema）
+      responses:
+        '200':
+          description: 工作流详情
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/WorkflowDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Workflows]
+      summary: 修改名称/描述（不影响草稿与 draftRevision）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateWorkflowRequest' }
+      responses:
+        '200':
+          description: 更新后的工作流详情
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/WorkflowDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Workflows]
+      summary: 删除工作流（软删除，同时下线）
+      responses:
+        '200':
+          description: 已删除
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NullDataResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/workflows/{id}/draft:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    get:
+      tags: [Workflows]
+      summary: 读取草稿
+      responses:
+        '200':
+          description: 草稿定义与修订号
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/WorkflowDraft' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Workflows]
+      summary: 保存草稿（revision 乐观锁；允许保存业务上无效的半成品）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SaveDraftRequest' }
+      responses:
+        '200':
+          description: 保存成功，返回新修订号与校验结果
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/SaveDraftResult' }
+        '400': { $ref: '#/components/responses/WorkflowInvalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/v1/workflows/{id}/validate:
+    post:
+      tags: [Workflows]
+      summary: 校验定义（不落库；校验不通过也是 HTTP 200）
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ValidateRequest' }
+      responses:
+        '200':
+          description: 校验结果
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/ValidationResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/workflows/{id}/publish:
+    post:
+      tags: [Workflows]
+      summary: 发布（对已保存草稿完整校验，通过后生成不可变版本）
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PublishRequest' }
+      responses:
+        '201':
+          description: 发布成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/PublishResult' }
+        '400': { $ref: '#/components/responses/WorkflowInvalid' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/workflows/{id}/offline:
+    post:
+      tags: [Workflows]
+      summary: 下线（状态回到 draft，版本历史保留）
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: 下线后的工作流详情
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/WorkflowDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/v1/workflows/{id}/versions:
+    get:
+      tags: [Workflows]
+      summary: 版本列表（按 version 倒序，不分页）
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: 版本摘要列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/WorkflowVersionSummary' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/workflows/{id}/versions/{version}:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+      - $ref: '#/components/parameters/VersionPath'
+    get:
+      tags: [Workflows]
+      summary: 指定版本详情（含完整定义）
+      responses:
+        '200':
+          description: 版本详情
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/WorkflowVersionDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/workflows/{id}/duplicate:
+    post:
+      tags: [Workflows]
+      summary: 复制工作流（以当前草稿为蓝本，名称加“ 副本”后缀）
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '201':
+          description: 新工作流详情
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/WorkflowDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/workflows/{id}/runs:
+    post:
+      tags: [Runs]
+      summary: 创建运行（异步执行，返回 202）
+      description: |
+        mode=debug：仅工作流所有者，使用当前草稿（triggerSource=web_debug，workflowVersionId=null）。
+        mode=published：任何已登录用户，工作流须为 published，使用当前线上版本；
+        triggerSource 由请求头 X-Client 决定（miniprogram → miniprogram，否则 web_published）。
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+        - $ref: '#/components/parameters/ClientHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateRunRequest' }
+      responses:
+        '202':
+          description: 运行已创建并入队
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/RunCreated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /api/v1/runs:
+    get:
+      tags: [Runs]
+      summary: 运行列表（按 createdAt 倒序）
+      description: 工作流所有者可见该工作流全部运行；其他用户只可见自己触发的运行。
+      parameters:
+        - name: workflowId
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: status
+          in: query
+          schema: { type: string, enum: [pending, running, succeeded, failed, canceled, timed_out] }
+        - name: scope
+          in: query
+          description: mine 仅返回 triggeredBy=当前用户；all（默认）按可见性返回
+          schema: { type: string, enum: [all, mine], default: all }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 运行分页列表（不含 input/output/nodeRuns）
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/RunSummaryPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/v1/runs/{id}:
+    get:
+      tags: [Runs]
+      summary: 运行详情（含 nodeRuns）
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: 运行详情
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/RunDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/runs/{id}/logs:
+    get:
+      tags: [Runs]
+      summary: 运行日志增量查询（按 id 升序）
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+        - name: afterId
+          in: query
+          description: 只返回 id > afterId 的日志
+          schema: { type: integer, format: int64, minimum: 0, default: 0 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 200 }
+      responses:
+        '200':
+          description: 日志增量
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/RunLogsResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/runs/{id}/events:
+    get:
+      tags: [Runs]
+      summary: 运行实时事件流（SSE）
+      description: |
+        返回 text/event-stream。连接建立后先发送 run.snapshot，随后推送增量事件
+        （run.started / node.started / node.finished / run.log / run.finished），
+        运行进入终态并发送 run.finished 后服务端关闭连接；每 15 秒发送注释心跳 ": ping"。
+        事件 data 结构见 README.md 第 5 节。EventSource 无法携带 Authorization，
+        请使用 fetch + ReadableStream 并手动解析 event/data/id 行。
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: SSE 事件流
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                example: |
+                  id: 1
+                  event: run.snapshot
+                  data: {"id":1024,"status":"running","nodeRuns":[]}
+
+                  id: 2
+                  event: run.finished
+                  data: {"runId":1024,"status":"succeeded","errorCode":null,"errorMessage":null,"durationMs":4321,"finishedAt":"2026-12-29T10:00:05.000Z"}
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/runs/{id}/cancel:
+    post:
+      tags: [Runs]
+      summary: 取消运行（已处于终态返回 40901）
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: 已记录取消请求
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/CancelResult' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/v1/published-workflows:
+    get:
+      tags: [PublishedWorkflows]
+      summary: 已发布工作流列表（跨用户，按发布时间倒序）
+      parameters:
+        - name: keyword
+          in: query
+          description: 匹配名称/描述
+          schema: { type: string, maxLength: 100 }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 已发布工作流分页列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/PublishedWorkflowPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /api/v1/published-workflows/{id}:
+    get:
+      tags: [PublishedWorkflows]
+      summary: 已发布工作流详情（只暴露 inputs，不暴露定义/节点配置/提示词）
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: 已发布工作流详情
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/PublishedWorkflow' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/knowledge-bases:
+    get:
+      tags: [KnowledgeBases]
+      summary: 知识库列表（不分页，按 createdAt 倒序）
+      responses:
+        '200':
+          description: 知识库列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/KnowledgeBase' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [KnowledgeBases]
+      summary: 创建知识库（同时在 Qdrant 创建集合 kb_{id}）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateKnowledgeBaseRequest' }
+      responses:
+        '201':
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/KnowledgeBase' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /api/v1/knowledge-bases/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    get:
+      tags: [KnowledgeBases]
+      summary: 知识库详情
+      responses:
+        '200':
+          description: 知识库
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/KnowledgeBase' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [KnowledgeBases]
+      summary: 修改知识库名称/描述（向量模型与切分参数不可改）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateKnowledgeBaseRequest' }
+      responses:
+        '200':
+          description: 更新后的知识库
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/KnowledgeBase' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+    delete:
+      tags: [KnowledgeBases]
+      summary: 删除知识库（级联删除文档、分片、Qdrant 集合、MinIO 对象）
+      responses:
+        '200':
+          description: 已删除
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NullDataResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/knowledge-bases/{id}/search:
+    post:
+      tags: [KnowledgeBases]
+      summary: 检索测试
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SearchRequest' }
+      responses:
+        '200':
+          description: 检索结果
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/SearchResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /api/v1/knowledge-bases/{id}/documents:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    get:
+      tags: [KnowledgeBases]
+      summary: 文档列表（按 createdAt 倒序）
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [pending, processing, ready, failed] }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 文档分页列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/DocumentPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [KnowledgeBases]
+      summary: 上传文件（multipart：file 必填，name 可选）
+      description: 仅允许 .txt / .md / .pdf，≤ 20MB；异步处理，返回 status=pending。
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: 原始文件（.txt / .md / .pdf，≤ 20MB）
+                name:
+                  type: string
+                  maxLength: 255
+                  description: 文档显示名，缺省取文件名去扩展名
+      responses:
+        '201':
+          description: 已创建文档并进入处理队列
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/Document' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /api/v1/knowledge-bases/{id}/documents/text:
+    post:
+      tags: [KnowledgeBases]
+      summary: 粘贴文本创建文档（异步处理，返回 status=pending）
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TextDocumentRequest' }
+      responses:
+        '201':
+          description: 已创建文档并进入处理队列
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/Document' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /api/v1/documents/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    get:
+      tags: [KnowledgeBases]
+      summary: 文档详情（含处理状态与 errorMessage）
+      responses:
+        '200':
+          description: 文档详情
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/Document' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [KnowledgeBases]
+      summary: 删除文档（同时清理 Qdrant 点与 MinIO 对象）
+      responses:
+        '200':
+          description: 已删除
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NullDataResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/documents/{id}/reprocess:
+    post:
+      tags: [KnowledgeBases]
+      summary: 重新处理失败文档（仅 status=failed 可用，否则 40901）
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '202':
+          description: 已重新入队，文档回到 pending
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/Document' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Access Token（JWT，30 分钟；过期返回 40102，用 refreshToken 刷新）
+
+  parameters:
+    IdPath:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, format: int64, minimum: 1 }
+    VersionPath:
+      name: version
+      in: path
+      required: true
+      description: 版本号（从 1 递增），不是版本表 ID
+      schema: { type: integer, minimum: 1 }
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    PageSize:
+      name: pageSize
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    ClientHeader:
+      name: X-Client
+      in: header
+      description: 客户端入口标识，用于判定 published 运行的 triggerSource
+      schema: { type: string, enum: [web, miniprogram], default: web }
+
+  responses:
+    BadRequest:
+      description: 参数校验失败（code=40001）
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    WorkflowInvalid:
+      description: 工作流定义校验未通过（code=40002），data.errors 为校验错误列表
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/WorkflowInvalidResponse' }
+    Unauthorized:
+      description: 未认证（40101）或登录已过期（40102）
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    Forbidden:
+      description: 无权限（code=40301）
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    NotFound:
+      description: 资源不存在、已删除或不可见（code=40401）
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    Conflict:
+      description: 资源冲突（40901）或草稿修订冲突（40902）
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    RateLimited:
+      description: 请求过于频繁（code=42901）
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    InternalError:
+      description: 服务器内部错误（code=50001）
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    ServiceUnavailable:
+      description: 依赖不可用或功能未配置（code=50301）
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  schemas:
+    # ---------- 通用信封 ----------
+    Envelope:
+      type: object
+      required: [code, message, requestId]
+      properties:
+        code:
+          type: integer
+          example: 0
+          description: 业务错误码，0 表示成功
+        message:
+          type: string
+          example: ok
+        requestId:
+          type: string
+          example: req_01JABCDEF
+    NullDataResponse:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              nullable: true
+              example: null
+    ErrorResponse:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            code:
+              type: integer
+              example: 40001
+              description: 非 0 业务错误码，取值见 README.md 第 2.1 节
+            message:
+              type: string
+              example: 参数校验失败
+            data:
+              nullable: true
+              description: 结构化错误详情，结构随错误码而定
+    TokenPairResponse:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            data: { $ref: '#/components/schemas/TokenPair' }
+    ValidationError:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          example: GRAPH_CYCLE
+          description: 校验错误码，取值见 workflow-engine.md 第 8 节
+        nodeId:
+          type: string
+          nullable: true
+          example: llm_1
+        edgeId:
+          type: string
+          nullable: true
+          example: null
+        path:
+          type: string
+          example: nodes[2]
+        message:
+          type: string
+          example: 工作流中存在环：llm_1 → cond_1 → llm_1
+    ValidationResult:
+      type: object
+      required: [valid, errors]
+      properties:
+        valid: { type: boolean }
+        errors:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/ValidationError' }
+    WorkflowInvalidResponse:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          required: [data]
+          properties:
+            code: { type: integer, example: 40002 }
+            message: { type: string, example: 工作流定义校验未通过 }
+            data:
+              type: object
+              required: [errors]
+              properties:
+                errors:
+                  type: array
+                  maxItems: 100
+                  items: { $ref: '#/components/schemas/ValidationError' }
+
+    # ---------- 用户与认证 ----------
+    User:
+      type: object
+      required: [id, username, email, nickname, avatarUrl, role, createdAt]
+      properties:
+        id: { type: integer, format: int64, example: 1 }
+        username: { type: string, example: alice }
+        email: { type: string, nullable: true, example: null }
+        nickname: { type: string, example: Alice }
+        avatarUrl: { type: string, example: "" }
+        role: { type: string, enum: [user, admin], example: user }
+        createdAt: { type: string, format: date-time, example: "2026-12-29T10:00:00.000Z" }
+    TokenPair:
+      type: object
+      required: [accessToken, refreshToken, tokenType, expiresIn, user]
+      properties:
+        accessToken:
+          type: string
+          description: JWT Access Token
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.signature
+        refreshToken:
+          type: string
+          description: 不透明随机串；刷新时轮换，旧值立即失效
+          example: q9x2v7m1k4p8s3n6t0w5y2z7
+        tokenType: { type: string, enum: [Bearer], example: Bearer }
+        expiresIn:
+          type: integer
+          description: Access Token 有效秒数
+          example: 1800
+        user: { $ref: '#/components/schemas/User' }
+    RegisterRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          pattern: '^[a-zA-Z0-9_]{4,32}$'
+          example: alice
+        password:
+          type: string
+          minLength: 8
+          maxLength: 64
+          example: secret123
+        nickname:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 缺省等于 username
+          example: Alice
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username: { type: string, example: alice }
+        password: { type: string, example: secret123 }
+    RefreshRequest:
+      type: object
+      required: [refreshToken]
+      properties:
+        refreshToken: { type: string, example: q9x2v7m1k4p8s3n6t0w5y2z7 }
+    WechatLoginRequest:
+      type: object
+      required: [code]
+      properties:
+        code:
+          type: string
+          description: wx.login / Taro.login 返回的临时登录凭证
+          example: "0a1B2c3D4e5F6g7H8i9J"
+    UpdateMeRequest:
+      type: object
+      properties:
+        nickname: { type: string, minLength: 1, maxLength: 64, example: Alice }
+        avatarUrl: { type: string, maxLength: 512, example: "https://example.com/avatar.png" }
+
+    # ---------- 模型配置 ----------
+    ModelConfig:
+      type: object
+      required: [id, name, kind, provider, baseUrl, model, apiKeyMasked, apiKeyLast4, dimensions, isDefault, createdAt, updatedAt]
+      properties:
+        id: { type: integer, format: int64, example: 3 }
+        name: { type: string, example: DeepSeek 对话 }
+        kind: { type: string, enum: [chat, embedding] }
+        provider: { type: string, enum: [deepseek, openai_compatible] }
+        baseUrl: { type: string, example: "https://api.deepseek.com/v1" }
+        model: { type: string, example: deepseek-chat }
+        apiKeyMasked: { type: string, example: "sk-****abcd" }
+        apiKeyLast4: { type: string, example: abcd }
+        dimensions: { type: integer, nullable: true, example: null }
+        isDefault: { type: boolean, example: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    CreateModelConfigRequest:
+      type: object
+      required: [name, kind, provider, model, apiKey]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 64, example: DeepSeek 对话 }
+        kind: { type: string, enum: [chat, embedding] }
+        provider: { type: string, enum: [deepseek, openai_compatible] }
+        baseUrl:
+          type: string
+          maxLength: 255
+          description: http:// 或 https:// 开头；provider=deepseek 时可省略（后端补 https://api.deepseek.com/v1）
+          example: "https://api.deepseek.com/v1"
+        model: { type: string, minLength: 1, maxLength: 128, example: deepseek-chat }
+        apiKey: { type: string, minLength: 1, maxLength: 512, example: "sk-xxxxxxxx" }
+        dimensions:
+          type: integer
+          nullable: true
+          minimum: 1
+          maximum: 8192
+          description: kind=embedding 必填；kind=chat 时必须为 null
+          example: null
+        isDefault: { type: boolean, default: false }
+    UpdateModelConfigRequest:
+      type: object
+      description: 所有字段可选；apiKey 省略或 null 表示不修改
+      properties:
+        name: { type: string, minLength: 1, maxLength: 64 }
+        provider: { type: string, enum: [deepseek, openai_compatible] }
+        baseUrl: { type: string, maxLength: 255 }
+        model: { type: string, minLength: 1, maxLength: 128 }
+        apiKey: { type: string, nullable: true, minLength: 1, maxLength: 512 }
+        dimensions: { type: integer, nullable: true, minimum: 1, maximum: 8192 }
+        isDefault: { type: boolean }
+    ModelConfigTestResult:
+      type: object
+      required: [ok, latencyMs]
+      properties:
+        ok: { type: boolean, example: true }
+        latencyMs: { type: integer, example: 420 }
+        model: { type: string, example: deepseek-chat }
+        error:
+          type: string
+          description: ok=false 时的可读错误原因
+          example: 认证失败（401）：API Key 无效
+
+    # ---------- 工作流 ----------
+    StartInputType:
+      type: string
+      enum: [string, number, boolean, object, array]
+    StartInput:
+      type: object
+      required: [name, type, required, description]
+      properties:
+        name: { type: string, pattern: '^[a-zA-Z_][a-zA-Z0-9_]{0,31}$', example: question }
+        type: { $ref: '#/components/schemas/StartInputType' }
+        required: { type: boolean, example: true }
+        default:
+          nullable: true
+          description: 可选默认值；required=true 时不得提供非 null 默认值；类型须与 type 匹配
+          example: null
+        description: { type: string, maxLength: 200, example: 请输入你的问题 }
+    WorkflowSummary:
+      type: object
+      required: [id, name, description, status, publishedVersion, draftRevision, createdAt, updatedAt]
+      properties:
+        id: { type: integer, format: int64, example: 12 }
+        name: { type: string, example: 售后问答 }
+        description: { type: string, example: 基于知识库的售后客服 }
+        status: { type: string, enum: [draft, published] }
+        publishedVersion: { type: integer, nullable: true, example: 2 }
+        draftRevision: { type: integer, example: 7 }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    WorkflowDetail:
+      allOf:
+        - $ref: '#/components/schemas/WorkflowSummary'
+        - type: object
+          required: [inputSchema]
+          properties:
+            inputSchema:
+              type: array
+              description: 从草稿 start 节点提取的输入定义（草稿非法时可能为 []）
+              items: { $ref: '#/components/schemas/StartInput' }
+    WorkflowSummaryPage:
+      type: object
+      required: [items, total, page, pageSize]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/WorkflowSummary' }
+        total: { type: integer, example: 12 }
+        page: { type: integer, example: 1 }
+        pageSize: { type: integer, example: 20 }
+    CreateWorkflowRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100, example: 售后问答 }
+        description: { type: string, maxLength: 500, example: "" }
+        definition:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: 工作流定义（结构见 workflow-engine.md）；省略或 null 时后端生成默认 start → end 定义
+    UpdateWorkflowRequest:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        description: { type: string, maxLength: 500 }
+    WorkflowDraft:
+      type: object
+      required: [definition, revision, updatedAt]
+      properties:
+        definition:
+          type: object
+          additionalProperties: true
+          description: 工作流定义（workflow-engine.md）
+        revision: { type: integer, example: 7 }
+        updatedAt: { type: string, format: date-time }
+    SaveDraftRequest:
+      type: object
+      required: [definition, revision]
+      properties:
+        definition:
+          type: object
+          additionalProperties: true
+        revision:
+          type: integer
+          description: 客户端持有的草稿修订号；与服务端不一致返回 40902
+          example: 7
+    SaveDraftResult:
+      type: object
+      required: [revision, updatedAt, validation]
+      properties:
+        revision: { type: integer, example: 8 }
+        updatedAt: { type: string, format: date-time }
+        validation: { $ref: '#/components/schemas/ValidationResult' }
+    ValidateRequest:
+      type: object
+      required: [definition]
+      properties:
+        definition:
+          type: object
+          additionalProperties: true
+    PublishRequest:
+      type: object
+      properties:
+        changelog: { type: string, maxLength: 500, example: 调整提示词 }
+    PublishResult:
+      type: object
+      required: [version, versionId, publishedAt]
+      properties:
+        version: { type: integer, example: 3 }
+        versionId: { type: integer, format: int64, example: 11 }
+        publishedAt: { type: string, format: date-time }
+    WorkflowVersionSummary:
+      type: object
+      required: [id, version, changelog, createdBy, createdAt]
+      properties:
+        id: { type: integer, format: int64, example: 8 }
+        version: { type: integer, example: 2 }
+        changelog: { type: string, example: 调整提示词 }
+        createdBy: { type: integer, format: int64, example: 1 }
+        createdAt: { type: string, format: date-time }
+    WorkflowVersionDetail:
+      allOf:
+        - $ref: '#/components/schemas/WorkflowVersionSummary'
+        - type: object
+          required: [definition]
+          properties:
+            definition:
+              type: object
+              additionalProperties: true
+
+    # ---------- 运行 ----------
+    RunMode:
+      type: string
+      enum: [debug, published]
+    RunStatus:
+      type: string
+      enum: [pending, running, succeeded, failed, canceled, timed_out]
+    NodeRunStatus:
+      type: string
+      enum: [pending, running, succeeded, failed, skipped, canceled]
+    TriggerSource:
+      type: string
+      enum: [web_debug, web_published, miniprogram]
+    CreateRunRequest:
+      type: object
+      required: [mode, input]
+      properties:
+        mode: { $ref: '#/components/schemas/RunMode' }
+        input:
+          type: object
+          additionalProperties: true
+          description: 运行输入，按所选用定义 start 节点 inputs 校验
+          example: { question: 怎么退款 }
+    RunCreated:
+      type: object
+      required: [id, workflowId, runMode, status, createdAt]
+      properties:
+        id: { type: integer, format: int64, example: 1024 }
+        workflowId: { type: integer, format: int64, example: 12 }
+        runMode: { $ref: '#/components/schemas/RunMode' }
+        status: { type: string, enum: [pending], example: pending }
+        createdAt: { type: string, format: date-time }
+    RunSummary:
+      type: object
+      required: [id, workflowId, runMode, triggerSource, triggeredBy, status, cancelRequested, createdAt]
+      properties:
+        id: { type: integer, format: int64, example: 1024 }
+        workflowId: { type: integer, format: int64, example: 12 }
+        runMode: { $ref: '#/components/schemas/RunMode' }
+        triggerSource: { $ref: '#/components/schemas/TriggerSource' }
+        triggeredBy: { type: integer, format: int64, example: 1 }
+        status: { $ref: '#/components/schemas/RunStatus' }
+        errorCode:
+          type: string
+          nullable: true
+          description: 运行级错误码（workflow-engine.md 7.5），成功时为 null
+          example: LLM_CALL_FAILED
+        errorMessage: { type: string, nullable: true, example: null }
+        cancelRequested: { type: boolean, example: false }
+        startedAt: { type: string, format: date-time, nullable: true }
+        finishedAt: { type: string, format: date-time, nullable: true }
+        durationMs: { type: integer, nullable: true, example: null }
+        createdAt: { type: string, format: date-time }
+    RunSummaryPage:
+      type: object
+      required: [items, total, page, pageSize]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/RunSummary' }
+        total: { type: integer, example: 123 }
+        page: { type: integer, example: 1 }
+        pageSize: { type: integer, example: 20 }
+    NodeRun:
+      type: object
+      required: [id, nodeId, nodeType, nodeName, status, attempt, outputTruncated]
+      properties:
+        id: { type: integer, format: int64, example: 5001 }
+        nodeId: { type: string, example: llm_1 }
+        nodeType: { type: string, example: llm }
+        nodeName: { type: string, example: 生成回答 }
+        status: { $ref: '#/components/schemas/NodeRunStatus' }
+        attempt: { type: integer, minimum: 0, example: 1 }
+        input:
+          nullable: true
+          description: 最后一次尝试的实际输入（解析后的值）；超过 64KB 截断为 {truncated, preview}
+          example: { modelConfigId: 1, systemPrompt: "...", userPrompt: "...", temperature: 0.3, maxTokens: 1024 }
+        output:
+          nullable: true
+          description: 节点输出对象；超过 64KB 截断为 {truncated, preview}
+          example: { text: "..." }
+        outputTruncated: { type: boolean, example: false }
+        errorCode: { type: string, nullable: true, example: null }
+        errorMessage: { type: string, nullable: true, example: null }
+        startedAt: { type: string, format: date-time, nullable: true }
+        finishedAt: { type: string, format: date-time, nullable: true }
+        durationMs: { type: integer, nullable: true, example: 2310 }
+    RunDetail:
+      allOf:
+        - $ref: '#/components/schemas/RunSummary'
+        - type: object
+          required: [workflowName, workflowVersionId, input, output, nodeRuns]
+          properties:
+            workflowName: { type: string, example: 售后问答 }
+            workflowVersionId: { type: integer, format: int64, nullable: true, example: null }
+            input:
+              type: object
+              additionalProperties: true
+              example: { question: 怎么退款 }
+            output:
+              nullable: true
+              additionalProperties: true
+              description: 运行输出（第一个成功 end 节点的输出对象）
+              example: { answer: "..." }
+            nodeRuns:
+              type: array
+              items: { $ref: '#/components/schemas/NodeRun' }
+    RunLog:
+      type: object
+      required: [id, runId, nodeRunId, nodeId, level, message, createdAt]
+      properties:
+        id: { type: integer, format: int64, example: 88001 }
+        runId: { type: integer, format: int64, example: 1024 }
+        nodeRunId: { type: integer, format: int64, nullable: true, example: 5001 }
+        nodeId: { type: string, example: llm_1 }
+        level: { type: string, enum: [debug, info, warn, error] }
+        message: { type: string, example: LLM 调用完成 }
+        fields:
+          nullable: true
+          additionalProperties: true
+          example: { attempt: 1, promptTokens: 320, completionTokens: 180 }
+        createdAt: { type: string, format: date-time }
+    RunLogsResult:
+      type: object
+      required: [items, hasMore, lastId]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/RunLog' }
+        hasMore: { type: boolean, example: true }
+        lastId:
+          type: integer
+          format: int64
+          description: 本次返回的最后一条日志 ID（无日志时为请求的 afterId）
+          example: 88010
+    CancelResult:
+      type: object
+      required: [id, status, cancelRequested]
+      properties:
+        id: { type: integer, format: int64, example: 1024 }
+        status: { $ref: '#/components/schemas/RunStatus' }
+        cancelRequested: { type: boolean, example: true }
+
+    # ---------- 已发布工作流 ----------
+    PublishedWorkflow:
+      type: object
+      required: [id, name, description, ownerNickname, publishedVersion, publishedAt, inputs]
+      properties:
+        id: { type: integer, format: int64, example: 12 }
+        name: { type: string, example: 售后问答 }
+        description: { type: string, example: "..." }
+        ownerNickname: { type: string, example: Alice }
+        publishedVersion: { type: integer, example: 2 }
+        publishedAt: { type: string, format: date-time }
+        inputs:
+          type: array
+          items: { $ref: '#/components/schemas/StartInput' }
+    PublishedWorkflowPage:
+      type: object
+      required: [items, total, page, pageSize]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/PublishedWorkflow' }
+        total: { type: integer, example: 5 }
+        page: { type: integer, example: 1 }
+        pageSize: { type: integer, example: 20 }
+
+    # ---------- 知识库 ----------
+    KnowledgeBase:
+      type: object
+      required: [id, name, description, embeddingModelId, embeddingModelName, dimensions, chunkSize, chunkOverlap, documentCount, chunkCount, createdAt, updatedAt]
+      properties:
+        id: { type: integer, format: int64, example: 1 }
+        name: { type: string, example: 售后政策 }
+        description: { type: string, example: "" }
+        embeddingModelId: { type: integer, format: int64, example: 5 }
+        embeddingModelName: { type: string, example: bge-m3 }
+        dimensions: { type: integer, example: 1024 }
+        chunkSize: { type: integer, example: 500 }
+        chunkOverlap: { type: integer, example: 80 }
+        documentCount: { type: integer, example: 3 }
+        chunkCount: { type: integer, example: 128 }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    CreateKnowledgeBaseRequest:
+      type: object
+      required: [name, embeddingModelId]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100, example: 售后政策 }
+        description: { type: string, maxLength: 500, example: "" }
+        embeddingModelId: { type: integer, format: int64, example: 5 }
+        chunkSize: { type: integer, minimum: 100, maximum: 2000, default: 500 }
+        chunkOverlap: { type: integer, minimum: 0, default: 80, description: 0 ~ chunkSize/2 }
+    UpdateKnowledgeBaseRequest:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        description: { type: string, maxLength: 500 }
+    Chunk:
+      type: object
+      required: [chunkId, documentId, documentName, chunkIndex, content, score]
+      properties:
+        chunkId: { type: integer, format: int64, example: 101 }
+        documentId: { type: integer, format: int64, example: 5 }
+        documentName: { type: string, example: refund-policy }
+        chunkIndex: { type: integer, example: 3 }
+        content: { type: string, example: "……" }
+        score: { type: number, format: double, minimum: 0, maximum: 1, example: 0.83 }
+    SearchRequest:
+      type: object
+      required: [query]
+      properties:
+        query: { type: string, minLength: 1, maxLength: 1000, example: 退款多久到账 }
+        topK: { type: integer, minimum: 1, maximum: 10, default: 4 }
+        scoreThreshold: { type: number, format: double, minimum: 0, maximum: 1, default: 0 }
+    SearchResult:
+      type: object
+      required: [chunks, latencyMs]
+      properties:
+        chunks:
+          type: array
+          items: { $ref: '#/components/schemas/Chunk' }
+        latencyMs: { type: integer, example: 120 }
+    DocumentStatus:
+      type: string
+      enum: [pending, processing, ready, failed]
+    Document:
+      type: object
+      required: [id, kbId, name, sourceType, fileName, fileSize, mimeType, status, chunkCount, errorMessage, createdAt, updatedAt]
+      properties:
+        id: { type: integer, format: int64, example: 5 }
+        kbId: { type: integer, format: int64, example: 1 }
+        name: { type: string, example: refund-policy }
+        sourceType: { type: string, enum: [file, text] }
+        fileName: { type: string, example: refund-policy.md }
+        fileSize: { type: integer, format: int64, example: 12480 }
+        mimeType: { type: string, example: text/markdown }
+        status: { $ref: '#/components/schemas/DocumentStatus' }
+        chunkCount: { type: integer, example: 42 }
+        errorMessage: { type: string, example: "" }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    DocumentPage:
+      type: object
+      required: [items, total, page, pageSize]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Document' }
+        total: { type: integer, example: 3 }
+        page: { type: integer, example: 1 }
+        pageSize: { type: integer, example: 20 }
+    TextDocumentRequest:
+      type: object
+      required: [name, content]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 255, example: 退款说明 }
+        content: { type: string, minLength: 1, maxLength: 1000000, example: "……" }
+
+    # ---------- 健康检查 ----------
+    HealthStatus:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [ok], example: ok }
+    ReadyzStatus:
+      type: object
+      required: [status, checks]
+      properties:
+        status: { type: string, enum: [ok, unavailable], example: ok }
+        checks:
+          type: object
+          required: [mysql, redis, qdrant, minio]
+          properties:
+            mysql: { type: string, example: ok }
+            redis: { type: string, example: ok }
+            qdrant: { type: string, example: ok }
+            minio: { type: string, example: ok }

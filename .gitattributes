@@ -1,0 +1,12 @@
+# 统一使用 LF 换行（Windows 开发环境也提交 LF）
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.pdf binary
+*.woff binary
+*.woff2 binary

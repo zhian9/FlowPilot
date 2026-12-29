@@ -67,6 +67,20 @@ func (s *Service) List(ctx context.Context, userID int64, kind string) ([]ModelC
 	return out, nil
 }
 
+// ChatModelConfigIDs returns the IDs of the user's chat-kind configs. It is
+// used by the workflow validator to check llm node references.
+func (s *Service) ChatModelConfigIDs(ctx context.Context, userID int64) (map[int64]struct{}, error) {
+	rows, err := s.repo.ListByUser(ctx, userID, KindChat)
+	if err != nil {
+		return nil, err
+	}
+	ids := make(map[int64]struct{}, len(rows))
+	for i := range rows {
+		ids[rows[i].ID] = struct{}{}
+	}
+	return ids, nil
+}
+
 // Get returns one config owned by userID.
 func (s *Service) Get(ctx context.Context, userID, id int64) (ModelConfigDTO, error) {
 	mc, err := s.repo.FindByID(ctx, userID, id)

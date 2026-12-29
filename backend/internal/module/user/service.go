@@ -100,6 +100,9 @@ func (s *Service) Login(ctx context.Context, req LoginRequest) (TokenPairDTO, er
 
 	u, err := s.repo.FindByUsername(ctx, req.Username)
 	if errors.Is(err, ErrNotFound) {
+		// Perform a bcrypt comparison against a dummy hash so unknown users
+		// and wrong passwords take comparable time.
+		VerifyPassword(dummyPasswordHash, req.Password)
 		return TokenPairDTO{}, s.failLogin(ctx, req.Username)
 	}
 	if err != nil {

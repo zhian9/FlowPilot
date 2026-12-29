@@ -548,6 +548,29 @@ func TestServiceAuthenticate(t *testing.T) {
 	requireAppError(t, err, 401, response.CodeUnauthenticated)
 }
 
+func TestDummyPasswordHash(t *testing.T) {
+	t.Parallel()
+	if dummyPasswordHash == "" {
+		t.Fatal("dummyPasswordHash is empty")
+	}
+	if !VerifyPassword(dummyPasswordHash, "flowpilot-dummy-password") {
+		t.Error("dummyPasswordHash is not a valid bcrypt hash of the dummy password")
+	}
+	if VerifyPassword(dummyPasswordHash, "some-other-password") {
+		t.Error("dummyPasswordHash unexpectedly matched a different password")
+	}
+}
+
+func TestServiceLoginUnknownUserUsesDummyCompare(t *testing.T) {
+	t.Parallel()
+	f := newUserFixture(t)
+	_, err := f.svc.Login(t.Context(), LoginRequest{Username: "ghost", Password: "secret123"})
+	appErr := requireAppError(t, err, 401, response.CodeUnauthenticated)
+	if appErr.Message != "用户名或密码错误" {
+		t.Errorf("message = %q", appErr.Message)
+	}
+}
+
 func TestToUserDTOFormat(t *testing.T) {
 	t.Parallel()
 	created := time.Date(2026, 1, 2, 3, 4, 5, 678_000_000, time.UTC)

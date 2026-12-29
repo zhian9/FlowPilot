@@ -741,6 +741,41 @@ func TestServiceConnectivityTest(t *testing.T) {
 	}
 }
 
+func TestServiceChatModelConfigIDs(t *testing.T) {
+	t.Parallel()
+	f := newMCFixture(t)
+	chat, err := f.svc.Create(t.Context(), 1, validChatCreate("chat", "sk-12345678"))
+	if err != nil {
+		t.Fatalf("Create(chat) error = %v", err)
+	}
+	if _, err := f.svc.Create(t.Context(), 1, validEmbeddingCreate("embed", "sk-embed-1234")); err != nil {
+		t.Fatalf("Create(embedding) error = %v", err)
+	}
+	other, err := f.svc.Create(t.Context(), 2, validChatCreate("other", "sk-other-1234"))
+	if err != nil {
+		t.Fatalf("Create(other) error = %v", err)
+	}
+
+	ids, err := f.svc.ChatModelConfigIDs(t.Context(), 1)
+	if err != nil {
+		t.Fatalf("ChatModelConfigIDs() error = %v", err)
+	}
+	if len(ids) != 1 {
+		t.Fatalf("ids = %v, want only chat config %d", ids, chat.ID)
+	}
+	if _, ok := ids[chat.ID]; !ok {
+		t.Errorf("ids = %v, missing chat config %d", ids, chat.ID)
+	}
+	if _, ok := ids[other.ID]; ok {
+		t.Errorf("ids = %v, should not include other user's config", ids)
+	}
+
+	empty, err := f.svc.ChatModelConfigIDs(t.Context(), 999)
+	if err != nil || len(empty) != 0 {
+		t.Errorf("ChatModelConfigIDs(empty) = %v, %v", empty, err)
+	}
+}
+
 func TestMaskAPIKey(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

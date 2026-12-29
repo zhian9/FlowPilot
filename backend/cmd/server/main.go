@@ -18,6 +18,7 @@ import (
 	"github.com/flowpilot/flowpilot/backend/internal/config"
 	"github.com/flowpilot/flowpilot/backend/internal/module/modelconfig"
 	"github.com/flowpilot/flowpilot/backend/internal/module/user"
+	"github.com/flowpilot/flowpilot/backend/internal/module/workflow"
 	"github.com/flowpilot/flowpilot/backend/internal/platform/aiclient"
 	"github.com/flowpilot/flowpilot/backend/internal/platform/crypto"
 	"github.com/flowpilot/flowpilot/backend/internal/platform/logger"
@@ -111,6 +112,10 @@ func run() error {
 	modelConfigSvc := modelconfig.NewService(modelConfigRepo, cipher, aiClient, aiClient)
 	modelConfigHandler := modelconfig.NewHandler(modelConfigSvc)
 
+	workflowRepo := workflow.NewRepo(db)
+	workflowSvc := workflow.NewService(workflowRepo, modelConfigSvc, nil)
+	workflowHandler := workflow.NewHandler(workflowSvc)
+
 	router := server.NewRouter(server.Deps{
 		Logger:             log,
 		CORSAllowedOrigins: cfg.CORSAllowedOrigins,
@@ -123,6 +128,7 @@ func run() error {
 		RegisterAPIRoutes: func(api *gin.RouterGroup) {
 			userHandler.RegisterRoutes(api)
 			modelConfigHandler.RegisterRoutes(api, userHandler.AuthMiddleware())
+			workflowHandler.RegisterRoutes(api, userHandler.AuthMiddleware())
 		},
 	})
 

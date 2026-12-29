@@ -22,3 +22,14 @@ func HashPassword(plain string) (string, error) {
 func VerifyPassword(hash, plain string) bool {
 	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(plain)) == nil
 }
+
+// dummyPasswordHash is compared against when a login username does not exist
+// so that unknown users and wrong passwords take comparable time, removing
+// the timing side channel for username enumeration.
+var dummyPasswordHash = func() string {
+	hash, err := HashPassword("flowpilot-dummy-password")
+	if err != nil {
+		return ""
+	}
+	return hash
+}()

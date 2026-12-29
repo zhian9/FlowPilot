@@ -2,7 +2,7 @@
 
 目录结构与分层以 [`docs/architecture.md`](../docs/architecture.md) 第 3 节为准，接口契约见 [`docs/api/openapi.yaml`](../docs/api/openapi.yaml)，工作流定义见 [`docs/workflow-engine.md`](../docs/workflow-engine.md)。
 
-当前进度：**P0、P1 已完成**。P0：工程脚手架、配置、基础设施适配、迁移管道、健康检查、统一响应与中间件。P1：用户/认证（注册、登录、刷新轮换、登出、资料）、模型配置 CRUD 与连通性测试。后续模块（工作流、引擎、知识库）在 P2～P4 按 [`docs/roadmap.md`](../docs/roadmap.md) 增量加入。
+当前进度：**P0、P1、P2 已完成**。P0：工程脚手架、配置、基础设施适配、迁移管道、健康检查、统一响应与中间件。P1：用户/认证（注册、登录、刷新轮换、登出、资料）、模型配置 CRUD 与连通性测试。P2：工作流 CRUD/草稿/发布/版本/复制，以及纯函数引擎基础（定义严格解析、校验器、模板、条件、图算法）。后续模块（执行引擎、知识库）在 P3～P4 按 [`docs/roadmap.md`](../docs/roadmap.md) 增量加入。
 
 ## 目录
 
@@ -19,8 +19,15 @@ backend/
     ├── server/        # Gin 路由、中间件（requestId/recovery/accessLog/cors/bodyLimit）、健康检查
     ├── module/
     │   ├── user/          # 注册/登录/刷新/登出/资料、JWT + 轮换 Refresh Token、登录失败限流
-    │   └── modelconfig/   # 模型配置 CRUD、API Key 加密与掩码、连通性测试
-    └── engine/ worker/    # P2 起按阶段创建
+    │   ├── modelconfig/   # 模型配置 CRUD、API Key 加密与掩码、连通性测试
+    │   └── workflow/      # 工作流 CRUD、草稿乐观锁、校验、发布/版本、下线、复制
+    ├── engine/            # 纯逻辑，无 IO
+    │   ├── definition/    # 定义结构、严格 JSON 解析、默认值填充、错误码
+    │   ├── validator/     # workflow-engine.md 第 8 节全部校验规则
+    │   ├── template/      # {{ 路径 }} 解析与求值
+    │   ├── condition/     # 条件表达式解析校验与求值
+    │   └── graph/         # 拓扑排序、环、可达性、祖先/condition 祖先、handle 派生
+    └── worker/            # P3 起创建
 ```
 
 ## 快速开始（本地开发）
@@ -53,7 +60,7 @@ backend/
    go run ./cmd/migrate down   # 回滚全部迁移（开发用）
    ```
 
-   迁移文件通过 `go:embed` 内嵌，重复执行幂等（`no migration changes`）。`0001_init` 目前仅验证迁移管道，业务表随 P1～P4 按 `docs/database.md` 添加。
+   迁移文件通过 `go:embed` 内嵌，重复执行幂等（`no migration changes`）。`0001_init` 为占位基线；`0002` 创建 users/user_identities/model_configs；`0003` 创建 workflows/workflow_versions。其余表随 P3～P4 按 `docs/database.md` 添加。
 
 4. 启动后端（仓库根目录 `make run-backend` 等价于 `cd backend && go run ./cmd/server`）：
 
@@ -82,13 +89,15 @@ backend/
 | `GET /healthz` | 进程存活：`200 {"status":"ok"}` |
 | `GET /readyz` | 并发探测 MySQL（Ping）、Redis（PING）、Qdrant（`/healthz`）、MinIO（桶存在）；全部正常 `200 {"status":"ok","checks":{"mysql":"ok",...}}`，任一失败 `503 {"status":"unavailable","checks":{...错误摘要}}`；单项超时 3s |
 
-## 已实现接口（P1，`/api/v1`）
+## 已实现接口（P1/P2，`/api/v1`）
 
 | 模块 | 接口 | 说明 |
 | --- | --- | --- |
 | Auth | `POST /auth/register`、`POST /auth/login`、`POST /auth/refresh`、`POST /auth/logout`、`POST /auth/wechat/login` | 注册 201；登录/刷新返回 TokenPair（JWT 30m + 32 字节不透明 Refresh Token 14 天，Redis 仅存 `sha256(token)` 键，单次消费轮换）；登录失败按用户名计数（大小写不敏感）达到 `RATE_LIMIT_LOGIN_MAX_ATTEMPTS` 后 42901；`/auth/wechat/login` 暂缓，固定返回 50301 |
 | Users | `GET /users/me`、`PATCH /users/me` | 需 Bearer Access Token；`40101` 未认证/无效，`40102` 过期，`40301` 账号禁用；PATCH 可改 nickname（1～64）/avatarUrl（≤512） |
 | ModelConfigs | `GET/POST /model-configs`、`GET/PATCH/DELETE /model-configs/{id}`、`POST /model-configs/{id}/test` | 列表按 `createdAt` 升序、可按 `kind` 过滤；删除属主校验（他人资源 40401）；`isDefault` 同用户同 kind 唯一（事务内先锁范围再切换）；API Key AES-256-GCM 加密入库，仅返回 `apiKeyMasked`/`apiKeyLast4`，PATCH 省略/null apiKey 不变；连通性测试（OpenAI 兼容 `/chat/completions` max_tokens=1 或 `/embeddings` 校验维度）失败也返回 HTTP 200 `ok=false` |
+
+| Workflows | `GET/POST /workflows`、`GET/PATCH/DELETE /workflows/{id}`、`GET/PUT /workflows/{id}/draft`、`POST /workflows/{id}/validate`、`POST /workflows/{id}/publish`、`POST /workflows/{id}/offline`、`GET /workflows/{id}/versions[/{version}]`、`POST /workflows/{id}/duplicate` | 仅本人且未软删除（否则 40401）；列表 `keyword/status/page/pageSize` 按 `updatedAt` 倒序；创建时 `definition` 省略/null 生成默认 start_1→end_1 定义，否则仅做结构解析（失败 40002）；草稿 `PUT` 结构非法 40002、`revision` 不匹配 40902、成功 revision+1 并返回完整校验结果（允许保存业务无效半成品）；`validate` 始终 HTTP 200 返回 `{valid, errors}`；`publish` 校验已保存草稿（失败 40002），事务内锁工作流行后 `max(version)+1` 生成不可变版本；`offline` 未发布 40901、保留版本历史；`duplicate` 复制草稿、名称加 " 副本"（总长 ≤100，保留后缀）；`GET /workflows/{id}` 的 `inputSchema` 从草稿 start 节点提取 |
 
 认证细节：用户名/密码错误统一 40101；禁用账号密码正确时 40301；Refresh Token 被重放、伪造或已吊销返回 40101；登出只吊销属于当前用户的 Refresh Token。Access Token 为 HS256 JWT（`sub`、`exp`、`iat`、`jti`、`iss`）。字段与错误码以 `docs/api/openapi.yaml` 与 `docs/api/README.md` 第 4 节为准。
 
@@ -110,14 +119,16 @@ go test -race ./...   # Windows 需要 C 编译器（MinGW-w64 gcc）并启用 C
 
 已覆盖的单元测试（默认 `go test ./...` 不依赖 MySQL/Redis）：配置加载与逐项校验（默认值、必填项、密钥长度、DSN/URL/CORS/bucket/数值/限流范围）、AES-256-GCM 加解密往返/随机 nonce/篡改/错误密钥、统一响应信封与错误映射、中间件（requestId、access log、recovery、CORS、JSON body limit）、健康检查路由（200/503/超时）、GORM 日志适配不泄露 SQL、Qdrant 健康检查（httptest）；P1：bcrypt 哈希/校验、JWT 签发/过期/伪造/alg=none/错 issuer、Refresh Token 哈希存储/单次消费/轮换/吊销（miniredis）、登录失败限流与窗口（miniredis）、注册/登录/刷新/登出/资料/认证矩阵（service + HTTP 路由级）、模型配置校验矩阵/加密与掩码/isDefault 事务语义/属主隔离/连通性测试（假 ChatClient/Embedder）、aiclient HTTP 协议与错误映射（httptest）。`internal/module/user` 语句覆盖率约 81%。
 
+P2 引擎与工作流：`definition` 严格解析、默认值（节点名、position、timeoutMs、retry、各 config 默认值）、未知字段拒绝、大小限制；`validator` 覆盖 workflow-engine.md 第 8 节全部错误码（含 end 节点引用必须为祖先且无 condition 祖先、资源归属经注入的 `ValidateContext`）；`template` 语法/整串保类型/插值/null/对象数组紧凑 JSON/run 根/错误定位；`condition` 结构校验与全部运算符 × 类型规则求值；`graph` 拓扑/环/可达/祖先/condition 祖先/handle 派生；`module/workflow` 全接口 service + HTTP 路由测试（含并发保存草稿 1 成功 1 冲突、并发发布版本不重复、越权 404 矩阵）。
+
 需要真实 MySQL 的仓储层集成测试使用 `integration` build tag（依赖 `make up && make migrate`，默认跳过）：
 
 ```bash
 go vet -tags=integration ./...
-go test -tags=integration -count=1 ./internal/module/user ./internal/module/modelconfig
+go test -tags=integration -count=1 ./internal/module/user ./internal/module/modelconfig ./internal/module/workflow
 ```
 
-集成用例覆盖：users 唯一索引/大小写不敏感冲突、NULL email 多行、资料更新；model_configs 的 `is_default` 事务切换与按用户/kind 隔离、列表排序与过滤、属主隔离、唯一名称、删除、并发创建默认配置后仍至多一个默认。
+集成用例覆盖：users 唯一索引/大小写不敏感冲突、NULL email 多行、资料更新；model_configs 的 `is_default` 事务切换与按用户/kind 隔离、列表排序与过滤、属主隔离、唯一名称、删除、并发创建默认配置后仍至多一个默认；workflows/workflow_versions 的 JSON 存取、软删除同时下线、乐观锁并发、发布版本事务与并发发布版本号唯一、版本查询与版本历史保留、列表过滤分页。
 
 `go test -race` 需要本机有可用的 C 编译器（Windows 上为 MinGW-w64 `gcc`，且 `CGO_ENABLED=1`）。开发机已通过 winget 安装 `BrechtSanders.WinLibs.POSIX.UCRT`，执行示例：
 

@@ -2,7 +2,7 @@
 
 目录结构与分层以 [`docs/architecture.md`](../docs/architecture.md) 第 3 节为准，接口契约见 [`docs/api/openapi.yaml`](../docs/api/openapi.yaml)，工作流定义见 [`docs/workflow-engine.md`](../docs/workflow-engine.md)。
 
-当前进度：**P0、P1、P2、P3 已完成**。P0：工程脚手架、配置、基础设施适配、迁移管道、健康检查、统一响应与中间件。P1：用户/认证、模型配置。P2：工作流管理与引擎基础（定义解析、校验器、模板、条件、图）。P3：执行引擎（调度器、重试/超时/取消/并行、start/end/condition/http 节点与 SSRF 防护）、运行创建/列表/详情/日志/取消/SSE、Redis Streams RunWorker（租约、XAUTOCLAIM 恢复、孤儿扫描）、已发布工作流查询接口。后续 LLM/knowledge 节点与知识库模块在 P4 按 [`docs/roadmap.md`](../docs/roadmap.md) 加入。
+当前进度：**P0、P1、P2、P3、P4 已完成（第一版后端全部阶段）**。P0：工程脚手架、配置、基础设施适配、迁移管道、健康检查、统一响应与中间件。P1：用户/认证、模型配置。P2：工作流管理与引擎基础（定义解析、校验器、模板、条件、图）。P3：执行引擎（调度器、重试/超时/取消/并行、start/end/condition/http 节点与 SSRF 防护）、运行创建/列表/详情/日志/取消/SSE、Redis Streams RunWorker（租约、XAUTOCLAIM 恢复、孤儿扫描）、已发布工作流查询接口。P4：Eino 版 LLM/Embedding 客户端（DeepSeek / OpenAI 兼容）、LLM 节点、知识库/文档/分片全链路（知识库 CRUD、上传/粘贴文档、检索测试、Qdrant REST 向量操作、MinIO 对象存储）、DocWorker 异步文档处理（解析/切分/嵌入/写入 Qdrant）、knowledge 节点与运行期检索。
 
 ## 目录
 
@@ -14,14 +14,15 @@ backend/
 ├── migrations/        # NNNN_name.up.sql / .down.sql（embed 进 migrate 二进制）
 └── internal/
     ├── config/        # 环境变量加载与校验（含密钥长度、DSN、URL、CORS、限流等）
-    ├── platform/      # mysql / redis / qdrant / minio / logger / crypto / aiclient
+    ├── platform/      # mysql / redis / qdrant(REST) / minio / logger / crypto / aiclient(Eino)
     ├── response/      # 统一信封、业务错误码、AppError、OK/OKNull/Fail、时间格式化
     ├── server/        # Gin 路由、中间件（requestId/recovery/accessLog/cors/bodyLimit）、健康检查
     ├── module/
     │   ├── user/          # 注册/登录/刷新/登出/资料、JWT + 轮换 Refresh Token、登录失败限流
-    │   ├── modelconfig/   # 模型配置 CRUD、API Key 加密与掩码、连通性测试
+    │   ├── modelconfig/   # 模型配置 CRUD、API Key 加密与掩码、连通性测试、运行期解析、删除引用保护
     │   ├── workflow/      # 工作流 CRUD、草稿乐观锁、校验、发布/版本、下线、复制、已发布列表
-    │   └── execution/     # 运行创建/列表/详情/日志/取消、SSE、事件总线、运行仓储
+    │   ├── execution/     # 运行创建/列表/详情/日志/取消、SSE、事件总线、运行仓储
+    │   └── knowledge/     # 知识库、文档、分片、检索、文本归一化/PDF 解析/切分、文档队列
     ├── engine/            # 纯逻辑，无 IO（节点执行器通过 context 访问外部服务）
     │   ├── definition/    # 定义结构、严格 JSON 解析、默认值填充、错误码
     │   ├── validator/     # workflow-engine.md 第 8 节全部校验规则（end 引用支配规则）
@@ -29,9 +30,9 @@ backend/
     │   ├── condition/     # 条件表达式解析校验与求值（含已求值表达式树）
     │   ├── graph/         # 拓扑排序、环、可达性、祖先、支配（dominators）、handle 派生
     │   ├── scheduler/     # 就绪调度、AND/OR 汇合、跳过传播、并行、重试/超时/取消
-    │   ├── nodes/         # start / end / condition / http 节点执行器
+    │   ├── nodes/         # start / end / condition / http / llm / knowledge 节点执行器
     │   ├── executor.go / registry.go / truncate.go
-    └── worker/            # run_worker：Redis Streams 消费、租约、XAUTOCLAIM 恢复、孤儿扫描
+    └── worker/            # run_worker（运行消费/租约/XAUTOCLAIM/孤儿扫描）+ doc_worker（文档处理）
     └── platform/httpx    # SSRF 安全 HTTP 客户端（IP 校验、DialContext 绑定、重定向复验）
 ```
 
@@ -65,7 +66,7 @@ backend/
    go run ./cmd/migrate down   # 回滚全部迁移（开发用）
    ```
 
-   迁移文件通过 `go:embed` 内嵌，重复执行幂等（`no migration changes`）。`0001_init` 为占位基线；`0002` 创建 users/user_identities/model_configs；`0003` 创建 workflows/workflow_versions；`0004` 创建 workflow_runs/node_runs/run_logs。其余表随 P4 按 `docs/database.md` 添加。
+   迁移文件通过 `go:embed` 内嵌，重复执行幂等（`no migration changes`）。`0001_init` 为占位基线；`0002` 创建 users/user_identities/model_configs；`0003` 创建 workflows/workflow_versions；`0004` 创建 workflow_runs/node_runs/run_logs；`0005` 创建 knowledge_bases/kb_documents/kb_chunks（含 `embedding_model_id` RESTRICT 外键、`UNIQUE(document_id, chunk_index)` 与文档级联删除）。
 
 4. 启动后端（仓库根目录 `make run-backend` 等价于 `cd backend && go run ./cmd/server`）：
 
@@ -75,7 +76,7 @@ backend/
    curl http://localhost:8080/readyz    # 逐项检查 mysql/redis/qdrant/minio
    ```
 
-   启动时会连接并探测四个依赖（失败即退出）；`/readyz` 每次实时探测，任一失败返回 503，`checks` 中给出错误摘要。MinIO 桶不存在时启动自动创建。收到 Ctrl+C / SIGTERM 后在 5 秒内优雅退出。
+   启动时会连接并探测四个依赖（失败即退出）；`/readyz` 每次实时探测，任一失败返回 503，`checks` 中给出错误摘要。MinIO 桶不存在时启动自动创建。同时启动 RunWorker 与 DocWorker（`DOC_WORKERS` 个消费协程，消费 `flowpilot:stream:docs`），收到 Ctrl+C / SIGTERM 后在 5 秒内优雅退出（后台 worker 最长等待 30 秒）。
 
 ## 环境变量
 
@@ -94,7 +95,7 @@ backend/
 | `GET /healthz` | 进程存活：`200 {"status":"ok"}` |
 | `GET /readyz` | 并发探测 MySQL（Ping）、Redis（PING）、Qdrant（`/healthz`）、MinIO（桶存在）；全部正常 `200 {"status":"ok","checks":{"mysql":"ok",...}}`，任一失败 `503 {"status":"unavailable","checks":{...错误摘要}}`；单项超时 3s |
 
-## 已实现接口（P1～P3，`/api/v1`）
+## 已实现接口（P1～P4，`/api/v1`）
 
 | 模块 | 接口 | 说明 |
 | --- | --- | --- |
@@ -104,7 +105,9 @@ backend/
 
 | Runs | `POST /workflows/{id}/runs`（202）、`GET /runs`、`GET /runs/{id}`、`GET /runs/{id}/logs`、`GET /runs/{id}/events`（SSE）、`POST /runs/{id}/cancel` | `debug` 仅所有者用当前草稿并需完整校验；`published` 任何登录用户用线上版本（`X-Client: miniprogram` → `miniprogram` 否则 `web_published`）；input 按 start.inputs 校验/补默认（40001）；并发 `RATE_LIMIT_MAX_CONCURRENT_RUNS` 与每日 `RATE_LIMIT_DAILY_RUNS` 限流（42901）；可见性=工作流所有者或触发者；取消仅触发者、终态 40901 |
 | PublishedWorkflows | `GET /published-workflows`、`GET /published-workflows/{id}` | 跨用户已发布工作流（按发布时间倒序、keyword 匹配名称/描述），仅返回 inputs，不暴露定义/提示词 |
-| Workflows | `GET/POST /workflows`、`GET/PATCH/DELETE /workflows/{id}`、`GET/PUT /workflows/{id}/draft`、`POST /workflows/{id}/validate`、`POST /workflows/{id}/publish`、`POST /workflows/{id}/offline`、`GET /workflows/{id}/versions[/{version}]`、`POST /workflows/{id}/duplicate` | 仅本人且未软删除（否则 40401）；列表 `keyword/status/page/pageSize` 按 `updatedAt` 倒序；创建时 `definition` 省略/null 生成默认 start_1→end_1 定义，否则仅做结构解析（失败 40002）；草稿 `PUT` 结构非法 40002、`revision` 不匹配 40902、成功 revision+1 并返回完整校验结果（允许保存业务无效半成品）；`validate` 始终 HTTP 200 返回 `{valid, errors}`；`publish` 校验已保存草稿（失败 40002），事务内锁工作流行后 `max(version)+1` 生成不可变版本；`offline` 未发布 40901、保留版本历史；`duplicate` 复制草稿、名称加 " 副本"（总长 ≤100，保留后缀）；`GET /workflows/{id}` 的 `inputSchema` 从草稿 start 节点提取 |
+| Workflows | `GET/POST /workflows`、`GET/PATCH/DELETE /workflows/{id}`、`GET/PUT /workflows/{id}/draft`、`POST /workflows/{id}/validate`、`POST /workflows/{id}/publish`、`POST /workflows/{id}/offline`、`GET /workflows/{id}/versions[/{version}]`、`POST /workflows/{id}/duplicate` | 仅本人且未软删除（否则 40401）；列表 `keyword/status/page/pageSize` 按 `updatedAt` 倒序；创建时 `definition` 省略/null 生成默认 start_1→end_1 定义，否则仅做结构解析（失败 40002）；草稿 `PUT` 结构非法 40002、`revision` 不匹配 40902、成功 revision+1 并返回完整校验结果（允许保存业务无效半成品）；`validate` 始终 HTTP 200 返回 `{valid, errors}`；`publish` 校验已保存草稿（失败 40002），事务内锁工作流行后 `max(version)+1` 生成不可变版本；`offline` 未发布 40901、保留版本历史；`duplicate` 复制草稿、名称加 " 副本"（总长 ≤100，保留后缀）；`GET /workflows/{id}` 的 `inputSchema` 从草稿 start 节点提取；校验器已接入用户知识库 ID 集合（knowledge 节点 `KNOWLEDGE_BASE_NOT_FOUND`） |
+| KnowledgeBases | `GET/POST /knowledge-bases`、`GET/PATCH/DELETE /knowledge-bases/{id}`、`POST /knowledge-bases/{id}/search`、`GET/POST /knowledge-bases/{id}/documents`、`POST /knowledge-bases/{id}/documents/text` | 全部按 `user_id` 归属校验（越权/不存在 40401）；列表不分页按 `createdAt` 倒序，详情含 `embeddingModelName/documentCount/chunkCount`；创建校验嵌入模型（本人 `kind=embedding` 且有维度）、`chunkSize` 100～2000（默认 500）、`chunkOverlap` 0～chunkSize/2（默认 80，随 chunkSize 收敛）、同用户重名 40901，并创建 Qdrant 集合 `kb_{id}`（Cosine，`kb_id`/`document_id` 整型 payload 索引；Qdrant 失败返回 50301 并回滚记录）；PATCH 仅允许名称/描述；DELETE 级联删除 Qdrant 集合、MinIO 前缀 `kb/{id}/` 与数据库（外部失败记录日志继续）；search 校验 `query` 1～1000、`topK` 1～10（默认 4）、`scoreThreshold` 0～1（默认 0），返回 `{chunks, latencyMs}`，嵌入/向量服务失败 50301；文档上传仅 `.txt/.md/.pdf` ≤20MB（multipart `file` 必填、`name` 可选默认文件名去扩展名），或粘贴文本 `{name, content}`（content 1～1,000,000 字符），文件存 MinIO `kb/{kbId}/{uuid}{ext}` / `kb/{kbId}/text/{uuid}.txt`，创建 `pending` 文档并入队，返回 201；模型配置删除受知识库引用保护（被引用返回 40901） |
+| Documents | `GET/DELETE /documents/{id}`、`POST /documents/{id}/reprocess` | 归属经知识库 `user_id` 校验（越权/不存在 40401）；DELETE 清理 Qdrant 点、MinIO 对象与数据库（外部失败记录日志继续）；reprocess 仅 `failed` 文档可用（否则 40901），重置为 `pending`、清空 `errorMessage/chunkCount` 并重新入队，202 返回更新后的文档 |
 
 认证细节：用户名/密码错误统一 40101；禁用账号密码正确时 40301；Refresh Token 被重放、伪造或已吊销返回 40101；登出只吊销属于当前用户的 Refresh Token。Access Token 为 HS256 JWT（`sub`、`exp`、`iat`、`jti`、`iss`）。字段与错误码以 `docs/api/openapi.yaml` 与 `docs/api/README.md` 第 4 节为准。
 
@@ -130,12 +133,26 @@ P2 引擎与工作流：`definition` 严格解析、默认值（节点名、posi
 
 P3 执行引擎：`engine/scheduler` 确定性单测（线性/菱形并行/并行上限/条件分支与嵌套/跳过传播/多 end 取字典序最小/失败快速终止/取消（ctx 与 CancelCheck）/运行超时/节点超时/重试次数与指数退避/不可重试错误/未注册执行器/崩溃恢复已成功节点不重跑）；`engine/nodes` + `platform/httpx`（start/end/condition/http：JSON/文本/form 请求体与模板求值、404 failOnHttpError、500/429 可重试、响应 1MB 截断、重定向上限与逐跳校验、SSRF IP 分类与 127.0.0.1/10.x/169.254.169.254/IPv6 回环等拦截）；`worker`（Redis Streams 消费、租约、XAUTOCLAIM 恢复、孤儿扫描、取消消息中断、失败/重试落库、输出截断、2000 条日志上限、事件载荷与 ID）；`module/execution`（创建运行输入校验/权限/限流、列表可见性/筛选/分页、详情与 nodeRuns 排序、日志增量、取消、SSE 快照/增量/心跳/断开与终态关闭）；workflow 已发布工作流查询。
 
+P4 LLM 与知识库：`platform/aiclient`（Eino Chat/Embedding 客户端：deepseek/openai_compatible 请求协议、系统/用户消息、token 用量、401/400 不可重试与 429/5xx/网络/超时重试分类、错误文案不泄露 Key、嵌入维度校验，全部 httptest）；`engine/nodes`（llm：模板求值、input 记录、token 日志字段、`MODEL_CONFIG_NOT_FOUND`/`LLM_CALL_FAILED` 重试分类；knowledge：query 模板、上下文 `[i] (来源: 文档#序号)` 组装与 8000 字符截断、score 截断排序、`KNOWLEDGE_BASE_NOT_FOUND`/`KNOWLEDGE_RETRIEVE_FAILED`）；`module/knowledge`（文本归一化、PDF 文本提取/页数与大小限制/空文本与损坏文件、切分算法表驱动（中英混合、段落/句子/空白边界、长段落硬切、overlap 与边界值）、知识库/文档/检索 service 校验矩阵与越权 40401/重名 40901/Qdrant 失败 50301 回滚、文档创建与重处理、HTTP 路由含 multipart 上传、Redis 文档队列）；`worker` DocWorker（成功流水线、分批嵌入、失败状态与错误信息截断/部分数据清理、幂等重跑、仅 failed 可重处理、租约冲突、Redis Streams 消费/XACK、XAUTOCLAIM 恢复、孤儿扫描）；`platform/qdrant`（集合创建/删除/写入/按文档删除/检索 REST 请求体与响应解析、404 容错）；`platform/minio`（假 S3 服务验证 bucket 检查、对象读写删、前缀删除与错误处理）；`engine/scheduler` 场景 A（start→knowledge→llm→end 成功、429 重试成功、401/404 不可重试失败、知识库缺失/检索失败），以及 `modelconfig` 运行期解析与删除引用保护。
+
 需要真实 MySQL 的仓储层集成测试使用 `integration` build tag（依赖 `make up && make migrate`，默认跳过）：
 
 ```bash
 go vet -tags=integration ./...
 go test -tags=integration -count=1 ./internal/module/user ./internal/module/modelconfig ./internal/module/workflow ./internal/module/execution
 ```
+
+真实 LLM / Embedding 服务调用同样放在 `integration` tag 下并按环境变量跳过（`internal/platform/aiclient/aiclient_integration_test.go`）：
+
+```bash
+# Chat（可选 AICLIENT_TEST_CHAT_PROVIDER，默认 deepseek）
+AICLIENT_TEST_CHAT_BASE_URL=... AICLIENT_TEST_CHAT_API_KEY=... AICLIENT_TEST_CHAT_MODEL=... \
+AICLIENT_TEST_EMBED_BASE_URL=... AICLIENT_TEST_EMBED_API_KEY=... AICLIENT_TEST_EMBED_MODEL=... \
+AICLIENT_TEST_EMBED_DIMENSIONS=1024 \
+go test -tags=integration -count=1 -run TestIntegration ./internal/platform/aiclient
+```
+
+未设置对应环境变量时用例自动跳过；Key 不写入仓库或日志。
 
 集成用例覆盖：users 唯一索引/大小写不敏感冲突、NULL email 多行、资料更新；model_configs 的 `is_default` 事务切换与按用户/kind 隔离、列表排序与过滤、属主隔离、唯一名称、删除、并发创建默认配置后仍至多一个默认；workflows/workflow_versions 的 JSON 存取、软删除同时下线、乐观锁并发、发布版本事务与并发发布版本号唯一、版本查询与版本历史保留、列表过滤分页；execution 的运行状态机条件更新、node_runs 初始化/重置与 JSON 往返、日志增量、取消标记、终态保护、可见性列表与孤儿 pending 扫描；已发布工作流联表查询。
 
@@ -150,11 +167,16 @@ CGO_ENABLED=1 go test -race ./...
 
 ## 依赖版本说明
 
-按技术栈约定使用 Go 1.24 兼容的最新稳定版本（`go.mod` 中 `go 1.24.0`）：
+按技术栈约定使用 Go 1.24 兼容的最新稳定版本（`go.mod` 中 `go 1.24.1`，`toolchain go1.24.2`；`ledongthuc/pdf` 要求 Go ≥ 1.24.1）：
 
 - `github.com/gin-gonic/gin v1.11.0`、`gorm.io/gorm v1.31.2` + `gorm.io/driver/mysql v1.6.1`
 - `github.com/redis/go-redis/v9 v9.22.0`、`github.com/minio/minio-go/v7 v7.0.98`
 - `github.com/golang-migrate/migrate/v4 v4.19.1`、`github.com/go-sql-driver/mysql v1.10.2`、`github.com/joho/godotenv v1.5.1`
 - P1 新增：`github.com/golang-jwt/jwt/v5 v5.4.0`、`golang.org/x/crypto`（bcrypt）；测试依赖 `github.com/alicebob/miniredis/v2 v2.41.0`
+- P4 新增：`github.com/cloudwego/eino v0.9.24`、`github.com/cloudwego/eino-ext/components/model/openai v0.1.13`、`.../model/deepseek v0.1.7`、`.../embedding/openai v0.0.0-20261130133737-03db0f5c5bdf`（Eino 仅封装在 `internal/platform/aiclient` 内，不泄漏到 engine/handler）；纯 Go PDF 文本提取 `github.com/ledongthuc/pdf v0.0.0-20261209143936-5d80f2d4399e`
+
+Qdrant 使用 HTTP REST（`QDRANT_URL`，不新增环境变量）：集合 `kb_{id}` 使用 Cosine 距离并创建 `kb_id`/`document_id` 整型 payload 索引；检索与删除均带 `kb_id`/`document_id` 过滤条件。
+
+文档处理与切分：DocWorker 消费 Redis Stream `flowpilot:stream:docs`（消费组 `doc-workers`，独立租约 `flowpilot:lease:doc:{id}`、XAUTOCLAIM 与孤儿 pending 扫描）——`pending→processing→ready/failed`；从 MinIO 读取原文件，`.txt/.md` 直接解码、`.pdf` 用 `ledongthuc/pdf` 逐页提取（≤200 页、文本 ≤2,000,000 字符、扫描版/无文本报「未提取到文本」，解析异常 recover 并标记失败），统一换行并去除控制字符后切分。切分按字符（rune）进行：每块 ≤ `chunkSize`、重叠 `chunkOverlap` 字符，优先在 `\n\n` 段落边界断开，其次句末标点（`。！？.!?；;`）、换行、空白，最后硬切；按 16 条一批调用 Embeddings，分片写库（先事务删除旧分片再批量插入）后以分片 ID 为 point ID 写入 Qdrant（payload 含 `kb_id/document_id/chunk_id/chunk_index/document_name/content/char_count`），任一步失败标记 `failed`（错误信息 ≤1000 字符且清理已写入的分片/Qdrant 点），重复处理前先按 `document_id` 删除旧向量保证幂等。
 
 （更新的 gin v1.12+/go-redis v9.23+/minio v7.0.99+ 要求 Go 1.25/1.26，不适用于当前 Go 1.24。）

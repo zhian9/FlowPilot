@@ -54,6 +54,20 @@ func (r *Repo) FindByID(ctx context.Context, userID, id int64) (*ModelConfig, er
 	return &mc, nil
 }
 
+// FindByIDAny returns a config by primary key regardless of owner (used by
+// internal runtime resolvers after ownership has been established).
+func (r *Repo) FindByIDAny(ctx context.Context, id int64) (*ModelConfig, error) {
+	var mc ModelConfig
+	err := r.db.WithContext(ctx).Where("id = ?", id).First(&mc).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find model config by id: %w", err)
+	}
+	return &mc, nil
+}
+
 // Create inserts mc. When mc.IsDefault is true, any other default config of
 // the same user and kind is cleared in the same transaction.
 func (r *Repo) Create(ctx context.Context, mc *ModelConfig) error {

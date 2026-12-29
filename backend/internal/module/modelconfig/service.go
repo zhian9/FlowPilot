@@ -32,14 +32,111 @@ type Repository interface {
 	Create(ctx context.Context, mc *ModelConfig) error
 	Update(ctx context.Context, mc *ModelConfig) error
 	Delete(ctx context.Context, userID, id int64) error
+	FindByIDAny(ctx context.Context, id int64) (*ModelConfig, error)
+}
+
+// EmbeddingModelReferenceChecker reports whether a model config is
+// referenced by a knowledge base (implemented by module/knowledge).
+type EmbeddingModelReferenceChecker interface {
+	IsEmbeddingModelInUse(ctx context.Context, modelConfigID int64) (bool, error)
 }
 
 // Service implements model config business rules.
 type Service struct {
-	repo     Repository
-	cipher   *crypto.Cipher
-	chat     aiclient.ChatClient
-	embedder aiclient.Embedder
+	repo             Repository
+	cipher           *crypto.Cipher
+	chat             aiclient.ChatClient
+	embedder         aiclient.Embedder
+	referenceChecker EmbeddingModelReferenceChecker
+}
+
+// SetEmbeddingModelReferenceChecker installs the knowledge-base reference
+// checker used by Delete. It is called once during server wiring.
+func (s *Service) SetEmbeddingModelReferenceChecker(c EmbeddingModelReferenceChecker) {
+	s.referenceChecker = c
+}
+
+// EmbeddingModelInfo is the decrypted embedding model config used internally
+// by the knowledge module (never exposed over HTTP).
+type EmbeddingModelInfo struct {
+	ID         int64
+	Name       string
+	Provider   string
+	BaseURL    string
+	Model      string
+	APIKey     string
+	Dimensions int
+}
+
+// GetEmbeddingModel returns the user's embedding model config by ID.
+// Missing, foreign, non-embedding or dimension-less configs return ErrNotFound.
+func (s *Service) GetEmbeddingModel(ctx context.Context, userID, id int64) (*EmbeddingModelInfo, error) {
+	mc, err := s.repo.FindByID(ctx, userID, id)
+	if err != nil {
+		return nil, err
+	}
+	return s.embeddingInfo(mc)
+}
+
+func (s *Service) embeddingInfo(mc *ModelConfig) (*EmbeddingModelInfo, error) {
+	if mc.Kind != KindEmbedding || mc.Dimensions == nil || *mc.Dimensions <= 0 {
+		return nil, ErrNotFound
+	}
+	apiKey, err := s.cipher.Decrypt(mc.APIKeyCipher)
+	if err != nil {
+		return nil, fmt.Errorf("decrypt api key: %w", err)
+	}
+	return &EmbeddingModelInfo{
+		ID:         mc.ID,
+		Name:       mc.Name,
+		Provider:   mc.Provider,
+		BaseURL:    mc.BaseURL,
+		Model:      mc.Model,
+		APIKey:     apiKey,
+		Dimensions: *mc.Dimensions,
+	}, nil
+}
+
+// ResolveChatConfig resolves a chat model config for the llm node executor.
+// It enforces ownership (ownerID) and kind=chat; found=false means the config
+// does not exist, belongs to someone else, or is not a chat config.
+func (s *Service) ResolveChatConfig(ctx context.Context, ownerID, modelConfigID int64) (provider, baseURL, model, apiKey string, found bool, err error) {
+	mc, err := s.repo.FindByID(ctx, ownerID, modelConfigID)
+	if errors.Is(err, ErrNotFound) {
+		return "", "", "", "", false, nil
+	}
+	if err != nil {
+		return "", "", "", "", false, err
+	}
+	if mc.Kind != KindChat {
+		return "", "", "", "", false, nil
+	}
+	key, err := s.cipher.Decrypt(mc.APIKeyCipher)
+	if err != nil {
+		return "", "", "", "", false, fmt.Errorf("decrypt api key: %w", err)
+	}
+	return mc.Provider, mc.BaseURL, mc.Model, key, true, nil
+}
+
+// ResolveEmbeddingConfig resolves an embedding model config by ID (used by
+// the knowledge node and doc worker; ownership is established by the
+// knowledge base FK/reference).
+func (s *Service) ResolveEmbeddingConfig(ctx context.Context, modelConfigID int64) (provider, baseURL, model, apiKey string, dimensions int, found bool, err error) {
+	mc, err := s.repo.FindByIDAny(ctx, modelConfigID)
+	if errors.Is(err, ErrNotFound) {
+		return "", "", "", "", 0, false, nil
+	}
+	if err != nil {
+		return "", "", "", "", 0, false, err
+	}
+	info, err := s.embeddingInfo(mc)
+	if errors.Is(err, ErrNotFound) {
+		return "", "", "", "", 0, false, nil
+	}
+	if err != nil {
+		return "", "", "", "", 0, false, err
+	}
+	return info.Provider, info.BaseURL, info.Model, info.APIKey, info.Dimensions, true, nil
 }
 
 // NewService creates a Service.
@@ -226,8 +323,24 @@ func (s *Service) Update(ctx context.Context, userID, id int64, req UpdateReques
 	return s.toDTO(mc)
 }
 
-// Delete removes a config owned by userID.
+// Delete removes a config owned by userID, rejecting configs referenced by a
+// knowledge base.
 func (s *Service) Delete(ctx context.Context, userID, id int64) error {
+	if _, err := s.repo.FindByID(ctx, userID, id); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return response.NotFound("模型配置不存在")
+		}
+		return err
+	}
+	if s.referenceChecker != nil {
+		inUse, err := s.referenceChecker.IsEmbeddingModelInUse(ctx, id)
+		if err != nil {
+			return err
+		}
+		if inUse {
+			return response.Conflict("模型配置正在被知识库引用，无法删除")
+		}
+	}
 	if err := s.repo.Delete(ctx, userID, id); err != nil {
 		if errors.Is(err, ErrNotFound) {
 			return response.NotFound("模型配置不存在")
@@ -261,6 +374,7 @@ func (s *Service) Test(ctx context.Context, userID, id int64) (TestResult, error
 	switch mc.Kind {
 	case KindChat:
 		_, callErr = s.chat.Chat(testCtx, aiclient.ChatRequest{
+			Provider:  mc.Provider,
 			BaseURL:   mc.BaseURL,
 			APIKey:    apiKey,
 			Model:     mc.Model,
@@ -273,6 +387,7 @@ func (s *Service) Test(ctx context.Context, userID, id int64) (TestResult, error
 			dimensions = *mc.Dimensions
 		}
 		_, callErr = s.embedder.Embed(testCtx, aiclient.EmbedConfig{
+			Provider:   mc.Provider,
 			BaseURL:    mc.BaseURL,
 			APIKey:     apiKey,
 			Model:      mc.Model,

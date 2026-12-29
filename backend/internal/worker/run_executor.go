@@ -170,6 +170,19 @@ func (w *Worker) processRun(ctx context.Context, runID int64) error {
 		inputMap = map[string]any{}
 	}
 
+	ownerID := int64(0)
+	if w.owners != nil {
+		id, found, err := w.owners.WorkflowOwnerID(ctx, run.WorkflowID)
+		if err != nil {
+			return fmt.Errorf("resolve workflow owner: %w", err)
+		}
+		if found {
+			ownerID = id
+		} else {
+			w.log.Warn("workflow owner not found for run", "runId", runID, "workflowId", run.WorkflowID)
+		}
+	}
+
 	// Run-scoped context is canceled on cancel control messages or when the
 	// worker's base context is force-canceled.
 	runCtx, runCancel := context.WithCancel(ctx)
@@ -210,6 +223,7 @@ func (w *Worker) processRun(ctx context.Context, runID int64) error {
 
 	res, schedErr := scheduler.Run(runCtx, scheduler.Options{
 		RunID:         runID,
+		OwnerID:       ownerID,
 		Mode:          run.RunMode,
 		TriggerSource: run.TriggerSource,
 		Definition:    def,

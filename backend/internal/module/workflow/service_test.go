@@ -199,6 +199,16 @@ func (r *fakeWorkflowRepo) OwnedWorkflowIDs(_ context.Context, userID int64) ([]
 	return ids, nil
 }
 
+func (r *fakeWorkflowRepo) OwnerIDIncludingDeleted(_ context.Context, workflowID int64) (int64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	wf, ok := r.wfs[workflowID]
+	if !ok {
+		return 0, ErrNotFound
+	}
+	return wf.UserID, nil
+}
+
 func (r *fakeWorkflowRepo) IsOwnerIncludingDeleted(_ context.Context, userID, workflowID int64) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

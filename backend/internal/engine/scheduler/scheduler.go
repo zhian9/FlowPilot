@@ -102,7 +102,10 @@ func (noopObserver) NodeFinished(context.Context, NodeEvent) error         { ret
 
 // Options configures one scheduler run.
 type Options struct {
-	RunID         int64
+	RunID int64
+	// OwnerID is the workflow owner passed to node executors for resource
+	// ownership checks.
+	OwnerID       int64
 	Mode          string
 	TriggerSource string
 	Definition    *definition.Definition
@@ -625,6 +628,7 @@ func (s *scheduler) executeNode(runCtx context.Context, node *definition.Node, s
 		attemptCtx, cancel := context.WithTimeout(runCtx, timeout)
 		req := engine.NodeRequest{
 			RunID:         s.opts.RunID,
+			OwnerID:       s.opts.OwnerID,
 			Mode:          s.opts.Mode,
 			TriggerSource: s.opts.TriggerSource,
 			Node:          *node,

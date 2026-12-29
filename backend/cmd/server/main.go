@@ -19,6 +19,7 @@ import (
 	"github.com/flowpilot/flowpilot/backend/internal/engine"
 	"github.com/flowpilot/flowpilot/backend/internal/engine/nodes"
 	"github.com/flowpilot/flowpilot/backend/internal/module/execution"
+	"github.com/flowpilot/flowpilot/backend/internal/module/knowledge"
 	"github.com/flowpilot/flowpilot/backend/internal/module/modelconfig"
 	"github.com/flowpilot/flowpilot/backend/internal/module/user"
 	"github.com/flowpilot/flowpilot/backend/internal/module/workflow"
@@ -117,8 +118,14 @@ func run() error {
 	modelConfigSvc := modelconfig.NewService(modelConfigRepo, cipher, aiClient, aiClient)
 	modelConfigHandler := modelconfig.NewHandler(modelConfigSvc)
 
+	knowledgeRepo := knowledge.NewRepo(db)
+	docQueue := knowledge.NewRedisDocQueue(rdb, log)
+	knowledgeSvc := knowledge.NewService(knowledgeRepo, modelConfigSvc, qdrantClient, minioClient, docQueue, aiClient)
+	modelConfigSvc.SetEmbeddingModelReferenceChecker(knowledgeSvc)
+	knowledgeHandler := knowledge.NewHandler(knowledgeSvc)
+
 	workflowRepo := workflow.NewRepo(db)
-	workflowSvc := workflow.NewService(workflowRepo, modelConfigSvc, nil, userSvc)
+	workflowSvc := workflow.NewService(workflowRepo, modelConfigSvc, knowledgeSvc, userSvc)
 	workflowHandler := workflow.NewHandler(workflowSvc)
 
 	registry := engine.NewRegistry()
@@ -126,6 +133,8 @@ func run() error {
 	registry.MustRegister(nodes.NewEnd())
 	registry.MustRegister(nodes.NewCondition())
 	registry.MustRegister(nodes.NewHTTP(cfg.HTTPNodeAllowPrivate))
+	registry.MustRegister(nodes.NewLLM(aiClient, modelConfigSvc))
+	registry.MustRegister(nodes.NewKnowledge(knowledgeSvc, modelConfigSvc, aiClient, qdrantClient))
 
 	executionRepo := execution.NewRepo(db)
 	eventBus := execution.NewEventBus(rdb, log)
@@ -140,7 +149,10 @@ func run() error {
 		Workers:        cfg.Engine.Workers,
 		RunParallelism: cfg.Engine.RunParallelism,
 		RunTimeout:     cfg.Engine.RunTimeout,
-	}, executionRepo, rdb, registry, eventBus, log)
+	}, executionRepo, workflowSvc, rdb, registry, eventBus, log)
+	docWorker := worker.NewDocWorker(worker.DocConfig{
+		Workers: cfg.DocWorkers,
+	}, knowledgeRepo, minioClient, qdrantClient, aiClient, modelConfigSvc, rdb, log)
 
 	router := server.NewRouter(server.Deps{
 		Logger:             log,
@@ -156,6 +168,7 @@ func run() error {
 			modelConfigHandler.RegisterRoutes(api, userHandler.AuthMiddleware())
 			workflowHandler.RegisterRoutes(api, userHandler.AuthMiddleware())
 			executionHandler.RegisterRoutes(api, userHandler.AuthMiddleware())
+			knowledgeHandler.RegisterRoutes(api, userHandler.AuthMiddleware())
 		},
 	})
 
@@ -169,6 +182,16 @@ func run() error {
 		defer cancel()
 		if err := runWorker.Stop(stopWorkerCtx); err != nil {
 			log.Warn("run worker shutdown", "err", err)
+		}
+	}()
+	if err := docWorker.Start(workerCtx); err != nil {
+		return fmt.Errorf("start doc worker: %w", err)
+	}
+	defer func() {
+		stopWorkerCtx, cancel := context.WithTimeout(context.Background(), workerShutdownTimeout)
+		defer cancel()
+		if err := docWorker.Stop(stopWorkerCtx); err != nil {
+			log.Warn("doc worker shutdown", "err", err)
 		}
 	}()
 

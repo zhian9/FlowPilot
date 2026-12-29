@@ -1,30 +1,40 @@
 // Package aiclient is the single boundary for calling LLM and embedding
-// providers. P1 implements the OpenAI-compatible HTTP protocol directly;
-// later phases may back these interfaces with Eino without touching callers.
+// providers. It exposes narrow project-owned interfaces (ChatClient,
+// Embedder) implemented internally with Eino chat/embedding components.
 package aiclient
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"net"
 	"net/http"
 	"net/url"
-	"sort"
+	"reflect"
 	"strings"
 	"time"
+
+	embeddingopenai "github.com/cloudwego/eino-ext/components/embedding/openai"
+	modeldeepseek "github.com/cloudwego/eino-ext/components/model/deepseek"
+	modelopenai "github.com/cloudwego/eino-ext/components/model/openai"
+	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/schema"
 )
 
 const (
 	defaultHTTPTimeout = 30 * time.Second
-	maxResponseBytes   = 8 << 20
 	maxErrorTextRunes  = 200
+)
+
+// Provider names (mirroring model_configs.provider).
+const (
+	ProviderDeepSeek         = "deepseek"
+	ProviderOpenAICompatible = "openai_compatible"
 )
 
 // ChatRequest describes one non-streaming chat completion call.
 type ChatRequest struct {
+	Provider    string
 	BaseURL     string
 	APIKey      string
 	Model       string
@@ -43,18 +53,19 @@ type ChatResponse struct {
 
 // EmbedConfig describes one embeddings call.
 type EmbedConfig struct {
+	Provider   string
 	BaseURL    string
 	APIKey     string
 	Model      string
 	Dimensions int
 }
 
-// ChatClient calls an OpenAI-compatible /chat/completions endpoint.
+// ChatClient calls a chat completion provider through Eino.
 type ChatClient interface {
 	Chat(ctx context.Context, req ChatRequest) (ChatResponse, error)
 }
 
-// Embedder calls an OpenAI-compatible /embeddings endpoint.
+// Embedder calls an OpenAI-compatible embeddings provider through Eino.
 type Embedder interface {
 	Embed(ctx context.Context, cfg EmbedConfig, texts []string) ([][]float32, error)
 }
@@ -75,7 +86,11 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("model provider returned status %d: %s", e.StatusCode, e.Message)
 }
 
-// Client implements ChatClient and Embedder over HTTP.
+type chatGenerator interface {
+	Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error)
+}
+
+// Client implements ChatClient and Embedder over Eino components.
 type Client struct {
 	http *http.Client
 }
@@ -89,72 +104,54 @@ func New(httpClient *http.Client) *Client {
 	return &Client{http: httpClient}
 }
 
-type chatMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
-}
-
-type chatCompletionRequest struct {
-	Model       string        `json:"model"`
-	Messages    []chatMessage `json:"messages"`
-	Temperature float64       `json:"temperature,omitempty"`
-	MaxTokens   int           `json:"max_tokens,omitempty"`
-}
-
-type chatCompletionResponse struct {
-	Choices []struct {
-		Message struct {
-			Content string `json:"content"`
-		} `json:"message"`
-	} `json:"choices"`
-	Usage struct {
-		PromptTokens     int `json:"prompt_tokens"`
-		CompletionTokens int `json:"completion_tokens"`
-	} `json:"usage"`
+func (c *Client) newChatModel(ctx context.Context, req ChatRequest) (chatGenerator, error) {
+	if strings.EqualFold(req.Provider, ProviderDeepSeek) {
+		return modeldeepseek.NewChatModel(ctx, &modeldeepseek.ChatModelConfig{
+			APIKey:      req.APIKey,
+			BaseURL:     req.BaseURL,
+			Model:       req.Model,
+			MaxTokens:   req.MaxTokens,
+			Temperature: float32(req.Temperature),
+			HTTPClient:  c.http,
+		})
+	}
+	cfg := &modelopenai.ChatModelConfig{
+		APIKey:     req.APIKey,
+		BaseURL:    req.BaseURL,
+		Model:      req.Model,
+		HTTPClient: c.http,
+	}
+	if req.MaxTokens > 0 {
+		maxTokens := req.MaxTokens
+		cfg.MaxTokens = &maxTokens
+	}
+	temperature := float32(req.Temperature)
+	cfg.Temperature = &temperature
+	return modelopenai.NewChatModel(ctx, cfg)
 }
 
 // Chat performs a non-streaming chat completion call.
 func (c *Client) Chat(ctx context.Context, req ChatRequest) (ChatResponse, error) {
-	messages := make([]chatMessage, 0, 2)
-	if req.System != "" {
-		messages = append(messages, chatMessage{Role: "system", Content: req.System})
-	}
-	messages = append(messages, chatMessage{Role: "user", Content: req.User})
-
-	payload := chatCompletionRequest{
-		Model:       req.Model,
-		Messages:    messages,
-		Temperature: req.Temperature,
-		MaxTokens:   req.MaxTokens,
-	}
-	body, err := c.doJSON(ctx, req.BaseURL, "/chat/completions", req.APIKey, payload)
+	chatModel, err := c.newChatModel(ctx, req)
 	if err != nil {
-		return ChatResponse{}, err
+		return ChatResponse{}, c.mapProviderError(err)
 	}
-	var parsed chatCompletionResponse
-	if err := json.Unmarshal(body, &parsed); err != nil {
-		return ChatResponse{}, fmt.Errorf("decode chat response: %w", err)
+	messages := make([]*schema.Message, 0, 2)
+	if req.System != "" {
+		messages = append(messages, schema.SystemMessage(req.System))
 	}
-	if len(parsed.Choices) == 0 {
-		return ChatResponse{}, errors.New("chat response has no choices")
-	}
-	return ChatResponse{
-		Text:             parsed.Choices[0].Message.Content,
-		PromptTokens:     parsed.Usage.PromptTokens,
-		CompletionTokens: parsed.Usage.CompletionTokens,
-	}, nil
-}
+	messages = append(messages, schema.UserMessage(req.User))
 
-type embeddingsRequest struct {
-	Model string   `json:"model"`
-	Input []string `json:"input"`
-}
-
-type embeddingsResponse struct {
-	Data []struct {
-		Embedding []float64 `json:"embedding"`
-		Index     int       `json:"index"`
-	} `json:"data"`
+	out, err := chatModel.Generate(ctx, messages)
+	if err != nil {
+		return ChatResponse{}, c.mapProviderError(err)
+	}
+	resp := ChatResponse{Text: out.Content}
+	if out.ResponseMeta != nil && out.ResponseMeta.Usage != nil {
+		resp.PromptTokens = out.ResponseMeta.Usage.PromptTokens
+		resp.CompletionTokens = out.ResponseMeta.Usage.CompletionTokens
+	}
+	return resp, nil
 }
 
 // Embed requests embeddings for texts and preserves input order.
@@ -162,95 +159,150 @@ func (c *Client) Embed(ctx context.Context, cfg EmbedConfig, texts []string) ([]
 	if len(texts) == 0 {
 		return [][]float32{}, nil
 	}
-	body, err := c.doJSON(ctx, cfg.BaseURL, "/embeddings", cfg.APIKey, embeddingsRequest{
-		Model: cfg.Model,
-		Input: texts,
+	// Dimensions is validated locally rather than sent upstream so that
+	// providers that reject the OpenAI "dimensions" parameter keep working.
+	embedder, err := embeddingopenai.NewEmbedder(ctx, &embeddingopenai.EmbeddingConfig{
+		APIKey:     cfg.APIKey,
+		BaseURL:    cfg.BaseURL,
+		Model:      cfg.Model,
+		HTTPClient: c.http,
 	})
 	if err != nil {
-		return nil, err
+		return nil, c.mapProviderError(err)
 	}
-	var parsed embeddingsResponse
-	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil, fmt.Errorf("decode embeddings response: %w", err)
+	vectors, err := embedder.EmbedStrings(ctx, texts)
+	if err != nil {
+		return nil, c.mapProviderError(err)
 	}
-	if len(parsed.Data) != len(texts) {
-		return nil, fmt.Errorf("embeddings response has %d items, want %d", len(parsed.Data), len(texts))
+	if len(vectors) != len(texts) {
+		return nil, fmt.Errorf("embeddings response has %d items, want %d", len(vectors), len(texts))
 	}
-	sort.Slice(parsed.Data, func(i, j int) bool { return parsed.Data[i].Index < parsed.Data[j].Index })
-
-	vectors := make([][]float32, len(parsed.Data))
-	for i, item := range parsed.Data {
-		if cfg.Dimensions > 0 && len(item.Embedding) != cfg.Dimensions {
-			return nil, fmt.Errorf("向量维度不匹配：期望 %d，实际 %d", cfg.Dimensions, len(item.Embedding))
+	out := make([][]float32, len(vectors))
+	for i, vec := range vectors {
+		if cfg.Dimensions > 0 && len(vec) != cfg.Dimensions {
+			return nil, fmt.Errorf("向量维度不匹配：期望 %d，实际 %d", cfg.Dimensions, len(vec))
 		}
-		vec := make([]float32, len(item.Embedding))
-		for j, v := range item.Embedding {
-			vec[j] = float32(v)
+		converted := make([]float32, len(vec))
+		for j, v := range vec {
+			converted[j] = float32(v)
 		}
-		vectors[i] = vec
+		out[i] = converted
 	}
-	return vectors, nil
+	return out, nil
 }
 
-// doJSON posts payload as JSON and returns the response body of a 2xx
-// response. Non-2xx responses are converted to *APIError.
-func (c *Client) doJSON(ctx context.Context, baseURL, path, apiKey string, payload any) ([]byte, error) {
-	if strings.TrimSpace(baseURL) == "" {
-		return nil, errors.New("base url is empty")
+// mapProviderError converts provider HTTP errors into *APIError and leaves
+// network/context errors wrapped so callers can inspect them with errors.Is.
+func (c *Client) mapProviderError(err error) error {
+	if err == nil {
+		return nil
 	}
-	reqBytes, err := json.Marshal(payload)
-	if err != nil {
-		return nil, fmt.Errorf("encode request: %w", err)
+	if status := extractHTTPStatus(err); status > 0 {
+		return &APIError{StatusCode: status, Message: truncateRunes(strings.Join(strings.Fields(err.Error()), " "), maxErrorTextRunes)}
 	}
-	endpoint := strings.TrimRight(baseURL, "/") + path
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(reqBytes))
-	if err != nil {
-		return nil, fmt.Errorf("build request: %w", err)
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Accept", "application/json")
-	if apiKey != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+apiKey)
-	}
-
-	resp, err := c.http.Do(httpReq)
-	if err != nil {
-		return nil, fmt.Errorf("model provider request: %w", err)
-	}
-	defer func() {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
-		_ = resp.Body.Close()
-	}()
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("read model provider response: %w", err)
-	}
-	if len(body) > maxResponseBytes {
-		return nil, errors.New("model provider response is too large")
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, &APIError{StatusCode: resp.StatusCode, Message: extractErrorMessage(body)}
-	}
-	return body, nil
+	return err
 }
 
-func extractErrorMessage(body []byte) string {
-	var parsed struct {
-		Error struct {
-			Message string `json:"message"`
-		} `json:"error"`
-		Message string `json:"message"`
-	}
-	if err := json.Unmarshal(body, &parsed); err == nil {
-		if parsed.Error.Message != "" {
-			return truncateRunes(strings.TrimSpace(parsed.Error.Message), maxErrorTextRunes)
+// extractHTTPStatus walks the error chain (including reflection over wrapped
+// provider error structs from Eino components) to find an HTTP status code.
+func extractHTTPStatus(err error) int {
+	for e := err; e != nil; e = errors.Unwrap(e) {
+		v := reflect.ValueOf(e)
+		for v.IsValid() && (v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface) {
+			if v.IsNil() {
+				break
+			}
+			v = v.Elem()
 		}
-		if parsed.Message != "" {
-			return truncateRunes(strings.TrimSpace(parsed.Message), maxErrorTextRunes)
+		if !v.IsValid() || v.Kind() != reflect.Struct {
+			continue
+		}
+		for _, field := range []string{"HTTPStatusCode", "StatusCode"} {
+			f := v.FieldByName(field)
+			if !f.IsValid() || f.Kind() != reflect.Int {
+				continue
+			}
+			if code := int(f.Int()); code >= 400 && code <= 599 {
+				return code
+			}
 		}
 	}
-	return truncateRunes(strings.TrimSpace(string(body)), maxErrorTextRunes)
+	return 0
+}
+
+// IsRetryable classifies an error from Chat/Embed: network errors, timeouts,
+// HTTP 408/429 and 5xx are retryable; other HTTP statuses and malformed
+// responses are not.
+func IsRetryable(err error) bool {
+	if err == nil {
+		return false
+	}
+	var apiErr *APIError
+	if errors.As(err, &apiErr) {
+		return apiErr.StatusCode == http.StatusRequestTimeout ||
+			apiErr.StatusCode == http.StatusTooManyRequests ||
+			apiErr.StatusCode >= 500
+	}
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	return isNetworkError(err)
+}
+
+func isNetworkError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return true
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		return true
+	}
+	lower := strings.ToLower(err.Error())
+	for _, marker := range []string{
+		"dial tcp", "connection refused", "connection reset", "no such host",
+		"network is unreachable", "broken pipe", "i/o timeout", "tls handshake",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func isTimeoutError(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "context deadline exceeded") || strings.Contains(lower, "client.timeout") || strings.Contains(lower, "timeout")
+}
+
+func looksLikeDecodeError(err error) bool {
+	lower := strings.ToLower(err.Error())
+	for _, marker := range []string{
+		"decode", "unmarshal", "invalid character", "no choices", "empty choices",
+		"choices is empty", "invalid response", "unexpected end of json",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 func truncateRunes(s string, max int) string {
@@ -262,8 +314,8 @@ func truncateRunes(s string, max int) string {
 }
 
 // DescribeError converts an error from Chat/Embed into a readable,
-// user-facing Chinese message for the connectivity test result. It never
-// includes API keys or raw response bodies.
+// user-facing Chinese message for connectivity tests. It never includes API
+// keys or raw response bodies.
 func DescribeError(err error) string {
 	if err == nil {
 		return ""
@@ -287,21 +339,23 @@ func DescribeError(err error) string {
 		}
 		return fmt.Sprintf("模型服务返回错误（%d）", apiErr.StatusCode)
 	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return "请求模型服务超时"
-	}
 	if errors.Is(err, context.Canceled) {
 		return "请求已取消"
 	}
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) && urlErr.Timeout() {
+	if isTimeoutError(err) {
 		return "请求模型服务超时"
 	}
 	if strings.Contains(err.Error(), "向量维度不匹配") {
 		return "向量维度与配置不一致：" + err.Error()
 	}
-	if strings.Contains(err.Error(), "response has no choices") || strings.Contains(err.Error(), "decode ") {
+	if strings.Contains(err.Error(), "embeddings response has") {
 		return "模型服务响应格式异常"
 	}
-	return "无法连接到模型服务"
+	if looksLikeDecodeError(err) {
+		return "模型服务响应格式异常"
+	}
+	if isNetworkError(err) {
+		return "无法连接到模型服务"
+	}
+	return "调用模型服务失败"
 }

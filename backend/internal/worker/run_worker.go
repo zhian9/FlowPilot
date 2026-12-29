@@ -39,6 +39,12 @@ type RunStore interface {
 	ListOrphanPendingRuns(ctx context.Context, cutoff time.Time, limit int) ([]int64, error)
 }
 
+// WorkflowOwnerResolver resolves the owner of a workflow for node resource
+// checks (implemented by module/workflow).
+type WorkflowOwnerResolver interface {
+	WorkflowOwnerID(ctx context.Context, workflowID int64) (ownerID int64, found bool, err error)
+}
+
 // Config holds RunWorker tuning. Zero values use production defaults.
 type Config struct {
 	Workers            int
@@ -91,6 +97,7 @@ func (c Config) withDefaults() Config {
 type Worker struct {
 	cfg      Config
 	store    RunStore
+	owners   WorkflowOwnerResolver
 	rdb      *goredis.Client
 	registry *engine.Registry
 	events   *execution.EventBus
@@ -106,7 +113,7 @@ type Worker struct {
 }
 
 // New creates a Worker. *execution.Repo satisfies RunStore.
-func New(cfg Config, store RunStore, rdb *goredis.Client, registry *engine.Registry, events *execution.EventBus, log *slog.Logger) *Worker {
+func New(cfg Config, store RunStore, owners WorkflowOwnerResolver, rdb *goredis.Client, registry *engine.Registry, events *execution.EventBus, log *slog.Logger) *Worker {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -120,6 +127,7 @@ func New(cfg Config, store RunStore, rdb *goredis.Client, registry *engine.Regis
 	return &Worker{
 		cfg:      cfg.withDefaults(),
 		store:    store,
+		owners:   owners,
 		rdb:      rdb,
 		registry: registry,
 		events:   events,

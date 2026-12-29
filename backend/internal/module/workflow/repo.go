@@ -211,6 +211,20 @@ func (r *Repo) OwnedWorkflowIDs(ctx context.Context, userID int64) ([]int64, err
 	return ids, nil
 }
 
+// OwnerIDIncludingDeleted returns the workflow owner ID including
+// soft-deleted workflows.
+func (r *Repo) OwnerIDIncludingDeleted(ctx context.Context, workflowID int64) (int64, error) {
+	var wf Workflow
+	err := r.db.WithContext(ctx).Unscoped().Select("user_id").Where("id = ?", workflowID).First(&wf).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return 0, ErrNotFound
+	}
+	if err != nil {
+		return 0, fmt.Errorf("find workflow owner: %w", err)
+	}
+	return wf.UserID, nil
+}
+
 // IsOwnerIncludingDeleted reports whether userID owns workflowID (soft
 // deleted workflows included).
 func (r *Repo) IsOwnerIncludingDeleted(ctx context.Context, userID, workflowID int64) (bool, error) {

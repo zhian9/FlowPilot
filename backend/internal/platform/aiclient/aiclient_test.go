@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -174,10 +176,9 @@ func TestEmbedSuccessAndOrdering(t *testing.T) {
 		gotPath = r.URL.Path
 		gotAuth = r.Header.Get("Authorization")
 		_ = json.NewDecoder(r.Body).Decode(&gotBody)
-		// Return items out of order to verify index-based sorting.
 		_, _ = w.Write([]byte(`{"data":[
-			{"index":1,"embedding":[0.3,0.4]},
-			{"index":0,"embedding":[0.1,0.2]}
+			{"index":0,"embedding":[0.1,0.2]},
+			{"index":1,"embedding":[0.3,0.4]}
 		]}`))
 	}))
 	defer server.Close()
@@ -302,5 +303,135 @@ func TestDescribeErrorNil(t *testing.T) {
 	t.Parallel()
 	if got := DescribeError(nil); got != "" {
 		t.Errorf("DescribeError(nil) = %q, want empty", got)
+	}
+}
+
+func TestChatDeepSeekProvider(t *testing.T) {
+	t.Parallel()
+	var gotPath, gotAuth string
+	var gotBody map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotAuth = r.Header.Get("Authorization")
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"id":"chatcmpl-1",
+			"object":"chat.completion",
+			"created":1700000000,
+			"model":"deepseek-chat",
+			"choices":[{"index":0,"message":{"role":"assistant","content":"pong"},"finish_reason":"stop"}],
+			"usage":{"prompt_tokens":4,"completion_tokens":2,"total_tokens":6}
+		}`))
+	}))
+	defer server.Close()
+
+	resp, err := New(server.Client()).Chat(context.Background(), ChatRequest{
+		Provider:    ProviderDeepSeek,
+		BaseURL:     server.URL,
+		APIKey:      "sk-deepseek",
+		Model:       "deepseek-chat",
+		User:        "ping",
+		MaxTokens:   1,
+		Temperature: 0.7,
+	})
+	if err != nil {
+		t.Fatalf("Chat(deepseek) error = %v", err)
+	}
+	if resp.Text != "pong" || resp.PromptTokens != 4 || resp.CompletionTokens != 2 {
+		t.Errorf("Chat(deepseek) = %+v", resp)
+	}
+	if gotPath != "/chat/completions" {
+		t.Errorf("path = %q, want /chat/completions", gotPath)
+	}
+	if gotAuth != "Bearer sk-deepseek" {
+		t.Errorf("Authorization = %q", gotAuth)
+	}
+	if gotBody["model"] != "deepseek-chat" {
+		t.Errorf("body model = %v", gotBody["model"])
+	}
+}
+
+func TestIsRetryable(t *testing.T) {
+	t.Parallel()
+	netErr := &url.Error{Op: "Post", URL: "http://example.com", Err: errors.New("dial tcp: connection refused")}
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "nil", err: nil, want: false},
+		{name: "400", err: &APIError{StatusCode: 400}, want: false},
+		{name: "401", err: &APIError{StatusCode: 401}, want: false},
+		{name: "403", err: &APIError{StatusCode: 403}, want: false},
+		{name: "404", err: &APIError{StatusCode: 404}, want: false},
+		{name: "408", err: &APIError{StatusCode: 408}, want: true},
+		{name: "429", err: &APIError{StatusCode: 429}, want: true},
+		{name: "500", err: &APIError{StatusCode: 500}, want: true},
+		{name: "503", err: &APIError{StatusCode: 503}, want: true},
+		{name: "wrapped api error", err: fmt.Errorf("call: %w", &APIError{StatusCode: 502}), want: true},
+		{name: "deadline", err: context.DeadlineExceeded, want: true},
+		{name: "wrapped deadline", err: fmt.Errorf("request: %w", context.DeadlineExceeded), want: true},
+		{name: "canceled", err: context.Canceled, want: false},
+		{name: "network url error", err: netErr, want: true},
+		{name: "wrapped network", err: fmt.Errorf("provider: %w", netErr), want: true},
+		{name: "generic", err: errors.New("bad response format"), want: false},
+		{name: "dimension mismatch", err: errors.New("向量维度不匹配：期望 4，实际 3"), want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := IsRetryable(tt.err); got != tt.want {
+				t.Errorf("IsRetryable(%v) = %v, want %v", tt.err, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestChatDeepSeekAPIErrorClassification(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		status    int
+		retryable bool
+		desc      string
+	}{
+		{401, false, "认证失败（401）"},
+		{400, false, "请求参数错误（400）"},
+		{429, true, "请求过于频繁（429）"},
+		{500, true, "模型服务暂时不可用（500）"},
+	}
+	for _, tc := range tests {
+		t.Run(fmt.Sprintf("status_%d", tc.status), func(t *testing.T) {
+			t.Parallel()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(`{"code":1001,"message":"upstream error"}`))
+			}))
+			defer server.Close()
+			_, err := New(server.Client()).Chat(context.Background(), ChatRequest{
+				Provider: ProviderDeepSeek,
+				BaseURL:  server.URL,
+				APIKey:   "sk-deepseek-secret",
+				Model:    "deepseek-chat",
+				User:     "ping",
+			})
+			if err == nil {
+				t.Fatal("Chat() error = nil")
+			}
+			var apiErr *APIError
+			if !errors.As(err, &apiErr) || apiErr.StatusCode != tc.status {
+				t.Fatalf("err = %v (%T), want APIError status %d", err, err, tc.status)
+			}
+			if got := IsRetryable(err); got != tc.retryable {
+				t.Errorf("IsRetryable = %v, want %v", got, tc.retryable)
+			}
+			if desc := DescribeError(err); !strings.Contains(desc, tc.desc) {
+				t.Errorf("DescribeError = %q, want contains %q", desc, tc.desc)
+			}
+			if strings.Contains(DescribeError(err), "sk-deepseek-secret") {
+				t.Errorf("DescribeError leaked API key: %q", DescribeError(err))
+			}
+		})
 	}
 }

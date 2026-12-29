@@ -76,7 +76,10 @@ func NewNodeError(code, message string, retryable bool, cause error) *NodeError 
 
 // NodeRequest is the input passed to Executor.Execute for one attempt.
 type NodeRequest struct {
-	RunID         int64
+	RunID int64
+	// OwnerID is the workflow owner (used for resource ownership checks
+	// by resource-using nodes such as llm and knowledge).
+	OwnerID       int64
 	Mode          string // debug / published
 	TriggerSource string
 	Node          definition.Node

@@ -42,6 +42,7 @@ type Repository interface {
 	OwnedWorkflowIDs(ctx context.Context, userID int64) ([]int64, error)
 	IsOwnerIncludingDeleted(ctx context.Context, userID, workflowID int64) (bool, error)
 	NamesIncludingDeleted(ctx context.Context, ids []int64) (map[int64]string, error)
+	OwnerIDIncludingDeleted(ctx context.Context, workflowID int64) (int64, error)
 	ListPublished(ctx context.Context, keyword string, page, pageSize int) ([]PublishedRow, int64, error)
 	GetPublished(ctx context.Context, id int64) (*PublishedRow, error)
 }
@@ -139,6 +140,19 @@ func (s *Service) OwnedWorkflowIDs(ctx context.Context, userID int64) ([]int64, 
 // workflows included).
 func (s *Service) IsWorkflowOwner(ctx context.Context, userID, workflowID int64) (bool, error) {
 	return s.repo.IsOwnerIncludingDeleted(ctx, userID, workflowID)
+}
+
+// WorkflowOwnerID returns the owner of a workflow (soft-deleted included).
+// found=false when the workflow does not exist.
+func (s *Service) WorkflowOwnerID(ctx context.Context, workflowID int64) (ownerID int64, found bool, err error) {
+	id, err := s.repo.OwnerIDIncludingDeleted(ctx, workflowID)
+	if errors.Is(err, ErrNotFound) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	return id, true, nil
 }
 
 // WorkflowNames maps workflow IDs to their current names, including

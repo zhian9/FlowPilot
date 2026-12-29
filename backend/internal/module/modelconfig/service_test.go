@@ -79,6 +79,16 @@ func (r *fakeMCRepo) FindByID(_ context.Context, userID, id int64) (*ModelConfig
 	return cloneMC(item), nil
 }
 
+func (r *fakeMCRepo) FindByIDAny(_ context.Context, id int64) (*ModelConfig, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	item, ok := r.items[id]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return cloneMC(item), nil
+}
+
 func (r *fakeMCRepo) Create(_ context.Context, mc *ModelConfig) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

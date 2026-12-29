@@ -413,6 +413,15 @@ func testDefinition(t *testing.T) []byte {
 	return b
 }
 
+type fakeOwnerResolver struct {
+	ownerID int64
+	found   bool
+}
+
+func (f *fakeOwnerResolver) WorkflowOwnerID(context.Context, int64) (int64, bool, error) {
+	return f.ownerID, f.found, nil
+}
+
 type workerFixture struct {
 	worker *Worker
 	store  *fakeStore
@@ -459,7 +468,7 @@ func newWorkerFixture(t *testing.T, startFn func(ctx context.Context, req engine
 		OrphanScanInterval: 30 * time.Millisecond,
 		OrphanThreshold:    20 * time.Millisecond,
 		BlockTimeout:       20 * time.Millisecond,
-	}, store, rdb, reg, events, log)
+	}, store, &fakeOwnerResolver{ownerID: 1, found: true}, rdb, reg, events, log)
 	return &workerFixture{worker: w, store: store, mr: mr, rdb: rdb, events: events, llm: llmExec}
 }
 

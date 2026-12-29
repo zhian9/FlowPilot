@@ -7,6 +7,7 @@
 
 | 文档 | 内容 |
 | --- | --- |
+| [handoff.md](./handoff.md) | **开发状态与跨机器接续**：当前进度、待办、新机器环境搭建、三 Agent 启动提示、已知坑 |
 | [requirements.md](./requirements.md) | 产品需求：角色、第一版范围（含"明确不做"）、功能需求、非功能需求、核心演示场景 |
 | [architecture.md](./architecture.md) | 系统架构：仓库结构、模块划分、执行引擎、Eino 边界、知识库流水线、安全、配置、部署 |
 | [database.md](./database.md) | 数据库设计：MySQL 表结构、索引、状态机、Qdrant 与 MinIO 数据、事务边界 |

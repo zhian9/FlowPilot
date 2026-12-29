@@ -40,6 +40,7 @@ FlowPilot/
 | 文档 | 内容 |
 | --- | --- |
 | [AGENTS.md](./AGENTS.md) | 项目总规范：契约统一原则、共享约定、各端规范、变更流程、质量门禁 |
+| [docs/handoff.md](./docs/handoff.md) | 开发状态与跨机器接续：当前进度、待办、新机器初始化、三 Agent 启动提示 |
 | [docs/requirements.md](./docs/requirements.md) | 产品需求：角色、第一版范围、功能需求、非功能需求、演示场景 |
 | [docs/architecture.md](./docs/architecture.md) | 系统架构：模块划分、目录结构、执行引擎、Eino 边界、安全、配置、部署 |
 | [docs/database.md](./docs/database.md) | 数据库设计：11 张 MySQL 表、Qdrant 与 MinIO 数据、事务边界 |

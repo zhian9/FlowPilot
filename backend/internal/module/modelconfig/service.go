@@ -382,6 +382,7 @@ func (s *Service) Test(ctx context.Context, userID, id int64) (TestResult, error
 			APIKey:    apiKey,
 			Model:     mc.Model,
 			User:      "ping",
+			SessionID: fmt.Sprintf("ses_flowpilot_test_%d", mc.ID),
 			MaxTokens: 1,
 		})
 	case KindEmbedding:
@@ -446,12 +447,12 @@ func validateKind(kind string) error {
 func validateProvider(kind, provider string) error {
 	switch kind {
 	case KindChat:
-		if provider != ProviderDeepSeek && provider != ProviderOpenAICompatible {
-			return response.BadRequest("provider 必须为 deepseek 或 openai_compatible")
+		if provider != ProviderDeepSeek && provider != ProviderOpenAICompatible && provider != ProviderOpenCodeGo {
+			return response.BadRequest("provider 必须为 deepseek、openai_compatible 或 opencode_go")
 		}
 	case KindEmbedding:
-		if provider != ProviderOpenAICompatible {
-			return response.BadRequest("embedding 类型仅支持 openai_compatible 供应商")
+		if provider != ProviderOpenAICompatible && provider != ProviderOpenCodeGo {
+			return response.BadRequest("embedding 类型仅支持 openai_compatible 或 opencode_go 供应商")
 		}
 	default:
 		return response.BadRequest("kind 必须为 chat 或 embedding")
@@ -460,15 +461,18 @@ func validateProvider(kind, provider string) error {
 }
 
 // resolveBaseURL validates raw (omitted/null/empty means "reset") and applies
-// the DeepSeek default when applicable.
+// provider defaults when applicable.
 func resolveBaseURL(provider string, raw *string) (string, error) {
 	value := ""
 	if raw != nil {
 		value = strings.TrimSpace(*raw)
 	}
 	if value == "" {
-		if provider == ProviderDeepSeek {
+		switch provider {
+		case ProviderDeepSeek:
 			return DefaultDeepSeekBaseURL, nil
+		case ProviderOpenCodeGo:
+			return DefaultOpenCodeGoBaseURL, nil
 		}
 		return "", response.BadRequest("baseUrl 不能为空")
 	}

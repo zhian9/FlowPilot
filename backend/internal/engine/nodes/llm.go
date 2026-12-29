@@ -100,6 +100,7 @@ func (e *LLMExecutor) Execute(ctx context.Context, req engine.NodeRequest) (engi
 		Model:       modelName,
 		System:      systemPrompt,
 		User:        userPrompt,
+		SessionID:   fmt.Sprintf("ses_flowpilot_%d_%s", req.RunID, nodeID),
 		Temperature: cfg.Temperature,
 		MaxTokens:   cfg.MaxTokens,
 	})

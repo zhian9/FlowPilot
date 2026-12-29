@@ -693,6 +693,9 @@ func TestServiceConnectivityTest(t *testing.T) {
 		call.BaseURL != DefaultDeepSeekBaseURL || call.APIKey != "sk-chat-secret-abcd" {
 		t.Errorf("chat call = %+v", call)
 	}
+	if call.SessionID != "ses_flowpilot_test_1" {
+		t.Errorf("chat session id = %q, want ses_flowpilot_test_1", call.SessionID)
+	}
 
 	// Chat failure is reported as ok=false with a readable reason, not an HTTP error.
 	f.chat.setErr(&aiclient.APIError{StatusCode: 401, Message: "invalid api key"})
@@ -748,6 +751,95 @@ func TestServiceConnectivityTest(t *testing.T) {
 	requireMCAppError(t, err, 404, response.CodeNotFound)
 	if len(f.chat.calls) != callsBefore {
 		t.Error("provider was called for a config the user does not own")
+	}
+}
+
+func TestServiceOpenCodeGoProvider(t *testing.T) {
+	t.Parallel()
+	f := newMCFixture(t)
+
+	chat, err := f.svc.Create(t.Context(), 1, CreateRequest{
+		Name:     "OpenCode Go 对话",
+		Kind:     KindChat,
+		Provider: ProviderOpenCodeGo,
+		Model:    "deepseek-v4.1-flash",
+		APIKey:   "oc_sk-chat-1234",
+	})
+	if err != nil {
+		t.Fatalf("Create(opencode_go chat) error = %v", err)
+	}
+	if chat.Provider != ProviderOpenCodeGo || chat.BaseURL != DefaultOpenCodeGoBaseURL {
+		t.Errorf("chat = %+v, want provider opencode_go with default baseUrl", chat)
+	}
+
+	embed, err := f.svc.Create(t.Context(), 1, CreateRequest{
+		Name:       "OpenCode Go 向量",
+		Kind:       KindEmbedding,
+		Provider:   ProviderOpenCodeGo,
+		Model:      "text-embedding-3-small",
+		APIKey:     "oc_sk-embed-5678",
+		Dimensions: intPtr(1536),
+	})
+	if err != nil {
+		t.Fatalf("Create(opencode_go embedding) error = %v", err)
+	}
+	if embed.Provider != ProviderOpenCodeGo || embed.BaseURL != DefaultOpenCodeGoBaseURL || embed.Dimensions == nil || *embed.Dimensions != 1536 {
+		t.Errorf("embedding = %+v, want provider opencode_go with default baseUrl", embed)
+	}
+
+	// Explicit baseUrl is preserved for opencode_go.
+	custom, err := f.svc.Create(t.Context(), 1, CreateRequest{
+		Name:     "OpenCode Go 自定义地址",
+		Kind:     KindChat,
+		Provider: ProviderOpenCodeGo,
+		BaseURL:  strPtr("https://gateway.example.com/go/openai/v1"),
+		Model:    "kimi-k3",
+		APIKey:   "oc_sk-chat-9999",
+	})
+	if err != nil {
+		t.Fatalf("Create(opencode_go custom baseUrl) error = %v", err)
+	}
+	if custom.BaseURL != "https://gateway.example.com/go/openai/v1" {
+		t.Errorf("custom baseUrl = %q", custom.BaseURL)
+	}
+
+	// Connectivity test uses the stored provider/baseUrl and a stable session ID.
+	if _, err := f.svc.Test(t.Context(), 1, chat.ID); err != nil {
+		t.Fatalf("Test(opencode_go chat) error = %v", err)
+	}
+	if len(f.chat.calls) != 1 {
+		t.Fatalf("chat calls = %d, want 1", len(f.chat.calls))
+	}
+	call := f.chat.calls[0]
+	if call.Provider != ProviderOpenCodeGo || call.BaseURL != DefaultOpenCodeGoBaseURL ||
+		call.SessionID != "ses_flowpilot_test_1" {
+		t.Errorf("opencode_go chat call = %+v", call)
+	}
+
+	// Connectivity test for opencode_go embedding passes provider/baseUrl/dimensions.
+	if _, err := f.svc.Test(t.Context(), 1, embed.ID); err != nil {
+		t.Fatalf("Test(opencode_go embedding) error = %v", err)
+	}
+	if len(f.embedder.calls) != 1 {
+		t.Fatalf("embedder calls = %d, want 1", len(f.embedder.calls))
+	}
+	embedCall := f.embedder.calls[0]
+	if embedCall.cfg.Provider != ProviderOpenCodeGo || embedCall.cfg.BaseURL != DefaultOpenCodeGoBaseURL ||
+		embedCall.cfg.APIKey != "oc_sk-embed-5678" || embedCall.cfg.Model != "text-embedding-3-small" ||
+		embedCall.cfg.Dimensions != 1536 {
+		t.Errorf("opencode_go embedding call = %+v", embedCall.cfg)
+	}
+	if len(embedCall.texts) != 1 || embedCall.texts[0] != "ping" {
+		t.Errorf("opencode_go embedding texts = %v, want [ping]", embedCall.texts)
+	}
+
+	// Updating to opencode_go with an empty baseUrl resets to its default.
+	reset, err := f.svc.Update(t.Context(), 1, custom.ID, UpdateRequest{
+		Provider: strPtr(ProviderOpenCodeGo),
+		BaseURL:  strPtr(""),
+	})
+	if err != nil || reset.BaseURL != DefaultOpenCodeGoBaseURL {
+		t.Errorf("Update(reset opencode_go baseUrl) = %q, %v", reset.BaseURL, err)
 	}
 }
 

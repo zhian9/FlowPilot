@@ -5,6 +5,8 @@ package aiclient
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -30,16 +32,26 @@ const (
 const (
 	ProviderDeepSeek         = "deepseek"
 	ProviderOpenAICompatible = "openai_compatible"
+	ProviderOpenCodeGo       = "opencode_go"
+)
+
+// OpenCode Go requires clients to identify themselves with their own
+// User-Agent and to send a stable per-conversation session ID header.
+const (
+	openCodeGoUserAgent   = "FlowPilot/1.0"
+	openCodeSessionHeader = "x-opencode-session"
 )
 
 // ChatRequest describes one non-streaming chat completion call.
 type ChatRequest struct {
-	Provider    string
-	BaseURL     string
-	APIKey      string
-	Model       string
-	System      string
-	User        string
+	Provider  string
+	BaseURL   string
+	APIKey    string
+	Model     string
+	System    string
+	User      string
+	SessionID string
+	// Temperature and MaxTokens control generation when non-zero.
 	Temperature float64
 	MaxTokens   int
 }
@@ -105,6 +117,7 @@ func New(httpClient *http.Client) *Client {
 }
 
 func (c *Client) newChatModel(ctx context.Context, req ChatRequest) (chatGenerator, error) {
+	httpClient := c.chatHTTPClient(req.Provider, req.SessionID)
 	if strings.EqualFold(req.Provider, ProviderDeepSeek) {
 		return modeldeepseek.NewChatModel(ctx, &modeldeepseek.ChatModelConfig{
 			APIKey:      req.APIKey,
@@ -112,14 +125,14 @@ func (c *Client) newChatModel(ctx context.Context, req ChatRequest) (chatGenerat
 			Model:       req.Model,
 			MaxTokens:   req.MaxTokens,
 			Temperature: float32(req.Temperature),
-			HTTPClient:  c.http,
+			HTTPClient:  httpClient,
 		})
 	}
 	cfg := &modelopenai.ChatModelConfig{
 		APIKey:     req.APIKey,
 		BaseURL:    req.BaseURL,
 		Model:      req.Model,
-		HTTPClient: c.http,
+		HTTPClient: httpClient,
 	}
 	if req.MaxTokens > 0 {
 		maxTokens := req.MaxTokens
@@ -165,7 +178,7 @@ func (c *Client) Embed(ctx context.Context, cfg EmbedConfig, texts []string) ([]
 		APIKey:     cfg.APIKey,
 		BaseURL:    cfg.BaseURL,
 		Model:      cfg.Model,
-		HTTPClient: c.http,
+		HTTPClient: c.embedHTTPClient(cfg.Provider),
 	})
 	if err != nil {
 		return nil, c.mapProviderError(err)
@@ -189,6 +202,73 @@ func (c *Client) Embed(ctx context.Context, cfg EmbedConfig, texts []string) ([]
 		out[i] = converted
 	}
 	return out, nil
+}
+
+// chatHTTPClient returns the HTTP client to use for a chat call. For
+// OpenCode Go it injects the required client identity and session headers.
+func (c *Client) chatHTTPClient(provider, sessionID string) *http.Client {
+	base := c.baseHTTPClient()
+	if !strings.EqualFold(provider, ProviderOpenCodeGo) {
+		return base
+	}
+	if sessionID == "" {
+		sessionID = newOpenCodeSessionID()
+	}
+	return httpClientWithHeaders(base, map[string]string{
+		"User-Agent":          openCodeGoUserAgent,
+		openCodeSessionHeader: sessionID,
+	})
+}
+
+// embedHTTPClient returns the HTTP client to use for an embeddings call.
+// OpenCode Go does not require a session header for embeddings, but still
+// expects a non-generic User-Agent.
+func (c *Client) embedHTTPClient(provider string) *http.Client {
+	base := c.baseHTTPClient()
+	if !strings.EqualFold(provider, ProviderOpenCodeGo) {
+		return base
+	}
+	return httpClientWithHeaders(base, map[string]string{
+		"User-Agent": openCodeGoUserAgent,
+	})
+}
+
+func (c *Client) baseHTTPClient() *http.Client {
+	if c.http != nil {
+		return c.http
+	}
+	return &http.Client{Timeout: defaultHTTPTimeout}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func httpClientWithHeaders(base *http.Client, headers map[string]string) *http.Client {
+	transport := base.Transport
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	return &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			cloned := req.Clone(req.Context())
+			for key, value := range headers {
+				cloned.Header.Set(key, value)
+			}
+			return transport.RoundTrip(cloned)
+		}),
+		CheckRedirect: base.CheckRedirect,
+		Jar:           base.Jar,
+		Timeout:       base.Timeout,
+	}
+}
+
+func newOpenCodeSessionID() string {
+	var buf [12]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return fmt.Sprintf("ses_%d", time.Now().UnixNano())
+	}
+	return "ses_" + hex.EncodeToString(buf[:])
 }
 
 // mapProviderError converts provider HTTP errors into *APIError and leaves

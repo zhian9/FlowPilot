@@ -352,6 +352,121 @@ func TestChatDeepSeekProvider(t *testing.T) {
 	}
 }
 
+func TestChatOpenCodeGoHeaders(t *testing.T) {
+	t.Parallel()
+
+	type seenHeaders struct {
+		userAgent string
+		session   string
+		path      string
+	}
+	var seen []seenHeaders
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, seenHeaders{
+			userAgent: r.Header.Get("User-Agent"),
+			session:   r.Header.Get("x-opencode-session"),
+			path:      r.URL.Path,
+		})
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"pong"}}]}`))
+	}))
+	defer server.Close()
+
+	client := New(server.Client())
+	baseURL := server.URL + "/inference/go/openai/v1"
+
+	// Explicit session ID is forwarded and the request targets the
+	// OpenAI-compatible chat completions path.
+	if _, err := client.Chat(context.Background(), ChatRequest{
+		Provider:  ProviderOpenCodeGo,
+		BaseURL:   baseURL,
+		APIKey:    "oc_sk_test",
+		Model:     "deepseek-v4.1-flash",
+		User:      "ping",
+		SessionID: "ses_flowpilot_42_llm_1",
+		MaxTokens: 1,
+	}); err != nil {
+		t.Fatalf("Chat() error = %v", err)
+	}
+	// An omitted session ID is generated (ses_ prefix) for direct callers.
+	if _, err := client.Chat(context.Background(), ChatRequest{
+		Provider: ProviderOpenCodeGo,
+		BaseURL:  baseURL,
+		APIKey:   "oc_sk_test",
+		Model:    "deepseek-v4.1-flash",
+		User:     "ping",
+	}); err != nil {
+		t.Fatalf("Chat(no session) error = %v", err)
+	}
+	// Other providers do not receive OpenCode Go headers.
+	if _, err := client.Chat(context.Background(), ChatRequest{
+		Provider: ProviderOpenAICompatible,
+		BaseURL:  baseURL,
+		APIKey:   "sk-test",
+		Model:    "m",
+		User:     "ping",
+	}); err != nil {
+		t.Fatalf("Chat(openai_compatible) error = %v", err)
+	}
+
+	if len(seen) != 3 {
+		t.Fatalf("requests = %d, want 3", len(seen))
+	}
+	if seen[0].path != "/inference/go/openai/v1/chat/completions" {
+		t.Errorf("path = %q", seen[0].path)
+	}
+	if seen[0].userAgent != openCodeGoUserAgent {
+		t.Errorf("User-Agent = %q, want %q", seen[0].userAgent, openCodeGoUserAgent)
+	}
+	if seen[0].session != "ses_flowpilot_42_llm_1" {
+		t.Errorf("x-opencode-session = %q, want explicit session", seen[0].session)
+	}
+	if !strings.HasPrefix(seen[1].session, "ses_") || len(seen[1].session) <= len("ses_") {
+		t.Errorf("generated x-opencode-session = %q, want ses_ prefix", seen[1].session)
+	}
+	if seen[1].userAgent != openCodeGoUserAgent {
+		t.Errorf("User-Agent = %q, want %q", seen[1].userAgent, openCodeGoUserAgent)
+	}
+	if seen[2].session != "" {
+		t.Errorf("non-opencode_go x-opencode-session = %q, want empty", seen[2].session)
+	}
+	if seen[2].userAgent == openCodeGoUserAgent {
+		t.Errorf("non-opencode_go User-Agent = %q, should not be overridden", seen[2].userAgent)
+	}
+}
+
+func TestEmbedOpenCodeGoUserAgent(t *testing.T) {
+	t.Parallel()
+	var gotUA, gotSession, gotPath string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotUA = r.Header.Get("User-Agent")
+		gotSession = r.Header.Get("x-opencode-session")
+		gotPath = r.URL.Path
+		_, _ = w.Write([]byte(`{"data":[{"index":0,"embedding":[0.1,0.2]}]}`))
+	}))
+	defer server.Close()
+
+	_, err := New(server.Client()).Embed(context.Background(), EmbedConfig{
+		Provider:   ProviderOpenCodeGo,
+		BaseURL:    server.URL + "/inference/go/openai/v1",
+		APIKey:     "oc_sk_test",
+		Model:      "text-embedding-3-small",
+		Dimensions: 2,
+	}, []string{"ping"})
+	if err != nil {
+		t.Fatalf("Embed() error = %v", err)
+	}
+	if gotPath != "/inference/go/openai/v1/embeddings" {
+		t.Errorf("path = %q", gotPath)
+	}
+	if gotUA != openCodeGoUserAgent {
+		t.Errorf("User-Agent = %q, want %q", gotUA, openCodeGoUserAgent)
+	}
+	if gotSession != "" {
+		t.Errorf("embeddings x-opencode-session = %q, want empty", gotSession)
+	}
+}
+
 func TestIsRetryable(t *testing.T) {
 	t.Parallel()
 	netErr := &url.Error{Op: "Post", URL: "http://example.com", Err: errors.New("dial tcp: connection refused")}

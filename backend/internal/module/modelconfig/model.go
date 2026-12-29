@@ -14,10 +14,14 @@ const (
 const (
 	ProviderDeepSeek         = "deepseek"
 	ProviderOpenAICompatible = "openai_compatible"
+	ProviderOpenCodeGo       = "opencode_go"
 )
 
 // DefaultDeepSeekBaseURL is used when provider=deepseek omits baseUrl.
 const DefaultDeepSeekBaseURL = "https://api.deepseek.com/v1"
+
+// DefaultOpenCodeGoBaseURL is used when provider=opencode_go omits baseUrl.
+const DefaultOpenCodeGoBaseURL = "https://opencode.ai/inference/go/openai/v1"
 
 // ModelConfig maps the model_configs table (docs/database.md 2.3).
 type ModelConfig struct {

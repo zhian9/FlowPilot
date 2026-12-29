@@ -180,7 +180,7 @@ func TestLLMExecutorSuccess(t *testing.T) {
 		fields map[string]any
 	}
 	res, err := ex.Execute(context.Background(), engine.NodeRequest{
-		Node: node, OwnerID: 77, Scope: testScope(),
+		RunID: 42, Node: node, OwnerID: 77, Scope: testScope(),
 		Log: func(level, msg string, fields map[string]any) {
 			logs = append(logs, struct {
 				level  string
@@ -207,6 +207,7 @@ func TestLLMExecutorSuccess(t *testing.T) {
 	}
 	if chat.lastReq.Provider != "deepseek" || chat.lastReq.BaseURL != "https://api.deepseek.com" || chat.lastReq.APIKey != "sk-x" ||
 		chat.lastReq.Model != "deepseek-chat" || chat.lastReq.System != "你是助手 7" || chat.lastReq.User != "问题：hello" ||
+		chat.lastReq.SessionID != "ses_flowpilot_42_llm_1" ||
 		chat.lastReq.Temperature != 0.3 || chat.lastReq.MaxTokens != 200 {
 		t.Fatalf("chat request = %+v", chat.lastReq)
 	}

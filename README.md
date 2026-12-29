@@ -4,7 +4,7 @@
 
 > 范围：第一版交付 **Web 端（后端 + Web）**；微信小程序暂缓到后续版本（`miniprogram/` 目录与相关 API 契约保留）。
 
-> 当前状态：**第一阶段（分析与设计）已完成**，代码尚未开始。设计与契约见 `docs/`，开发按 `docs/roadmap.md` 推进。
+> 当前状态：后端 P0～P4 与 Web 前端（P0～P4 及收尾）已完成；已在 Windows 原生本地环境（MySQL 8 / Memurai（Redis 7 兼容）/ Qdrant / MinIO，无需 Docker）通过后端 `-tags=integration` 全量测试与真实后端 E2E 回归。Docker 容器化文件与 compose `app` profile 已就绪（本机未安装 Docker，尚未实际构建验证）；真实 LLM / Embedding 成功路径需配置有效 API Key 后验证（失败路径已验证）。设计与契约见 `docs/`。
 
 ## 核心特性（第一版）
 

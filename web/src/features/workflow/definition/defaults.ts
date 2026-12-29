@@ -128,6 +128,13 @@ function defaultKnowledgeConfig(): Record<string, unknown> {
   }
 }
 
+function defaultJsonParseConfig(): Record<string, unknown> {
+  return {
+    input: '',
+    path: '',
+  }
+}
+
 function defaultAgentConfig(): Record<string, unknown> {
   return {
     modelConfigId: 0,
@@ -148,6 +155,7 @@ const DEFAULT_CONFIG_FACTORIES: Record<NodeType, () => Record<string, unknown>> 
   http: defaultHttpConfig,
   knowledge: defaultKnowledgeConfig,
   agent: defaultAgentConfig,
+  json_parse: defaultJsonParseConfig,
 }
 
 /** 新建节点时按类型生成一份默认 config（每次返回新对象，可安全修改）。 */

@@ -11,8 +11,17 @@ import type { StartInputType } from '@/api/types'
 /** 当前定义 schema 版本（workflow-engine.md 第 2 节：固定为 1）。 */
 export const SCHEMA_VERSION = 1
 
-/** 支持的节点类型：第一版 6 种 + 第二版新增 agent（workflow-engine.md 4.7）。 */
-export const NODE_TYPES = ['start', 'end', 'llm', 'condition', 'http', 'knowledge', 'agent'] as const
+/** 支持的节点类型：第一版 6 种 + 第二版新增 agent（4.7）与 json_parse（4.8）。 */
+export const NODE_TYPES = [
+  'start',
+  'end',
+  'llm',
+  'condition',
+  'http',
+  'knowledge',
+  'agent',
+  'json_parse',
+] as const
 export type NodeType = (typeof NODE_TYPES)[number]
 
 /** 后续扩展保留类型名：校验器以 UNKNOWN_NODE_TYPE 拒绝，编辑器不得创建。 */
@@ -248,6 +257,14 @@ export interface AgentConfig {
   tools?: AgentTool[]
 }
 
+/** json_parse — JSON 解析与字段提取节点（4.8，第二版） */
+export interface JSONParseConfig {
+  /** 模板字符串，≤ 2000 字符；求值结果必须为字符串 */
+  input: string
+  /** 静态路径字符串（非模板），≤ 200 字符；空串表示取整个 JSON 文档 */
+  path?: string
+}
+
 // ---------------------------------------------------------------------------
 // 节点（按 type 判别联合）
 // ---------------------------------------------------------------------------
@@ -291,6 +308,11 @@ export interface AgentNode extends NodeBase {
   retry?: RetryConfig
 }
 
+export interface JsonParseNode extends NodeBase {
+  type: 'json_parse'
+  config: JSONParseConfig
+}
+
 export type WorkflowNode =
   | StartNode
   | EndNode
@@ -299,6 +321,7 @@ export type WorkflowNode =
   | HttpNode
   | KnowledgeNode
   | AgentNode
+  | JsonParseNode
 
 // ---------------------------------------------------------------------------
 // 边与顶层结构（第 2、5 节）
@@ -337,6 +360,7 @@ export const NODE_OUTPUT_FIELDS: Record<NodeType, readonly string[]> = {
   http: ['statusCode', 'headers', 'body', 'truncated'],
   knowledge: ['chunks', 'context'],
   agent: ['text', 'iterations', 'toolCallCount'],
+  json_parse: ['value'],
 }
 
 /** 模板保留根 run 的可用字段（6.1）。 */
@@ -354,6 +378,8 @@ export const RUNTIME_ERROR_CODES = [
   'MODEL_CONFIG_NOT_FOUND',
   'LLM_CALL_FAILED',
   'AGENT_MAX_ITERATIONS',
+  'JSON_PARSE_FAILED',
+  'JSON_PATH_NOT_FOUND',
   'HTTP_REQUEST_FAILED',
   'SSRF_BLOCKED',
   'KNOWLEDGE_BASE_NOT_FOUND',

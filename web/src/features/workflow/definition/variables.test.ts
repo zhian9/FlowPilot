@@ -68,6 +68,7 @@ describe('getNodeOutputFields', () => {
     expect(getNodeOutputFields('knowledge', {})).toEqual(['chunks', 'context'])
     expect(getNodeOutputFields('end', {})).toEqual([])
     expect(getNodeOutputFields('agent', {})).toEqual(['text', 'iterations', 'toolCallCount'])
+    expect(getNodeOutputFields('json_parse', {})).toEqual(['value'])
     expect(getNodeOutputFields('human_approval', {})).toEqual([])
   })
 })
@@ -160,6 +161,24 @@ describe('getVariableGroups', () => {
       'agent_1.text',
       'agent_1.iterations',
       'agent_1.toolCallCount',
+    ])
+  })
+
+  it('json_parse 节点输出 value 可作为下游变量引用', () => {
+    const parseNodes: VariableGraphNode[] = [
+      { id: 'start_1', type: 'start', config: { inputs: [{ name: 'query' }] } },
+      { id: 'json_1', type: 'json_parse', config: {} },
+      { id: 'llm_1', type: 'llm', config: {} },
+    ]
+    const parseEdges: VariableGraphEdge[] = [
+      { source: 'start_1', target: 'json_1' },
+      { source: 'json_1', target: 'llm_1' },
+    ]
+    const inputGroups = getVariableGroups('json_1', parseNodes, parseEdges)
+    expect(inputGroups.map((group) => group.key)).toEqual(['run', 'start_1'])
+    const downstream = getVariableGroups('llm_1', parseNodes, parseEdges)
+    expect(downstream.find((group) => group.key === 'json_1')?.options.map((o) => o.ref)).toEqual([
+      'json_1.value',
     ])
   })
 })

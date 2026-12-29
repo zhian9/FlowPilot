@@ -19,6 +19,7 @@ import {
   HANDLE,
   HTTP_BODY_TYPES,
   HTTP_METHODS,
+  JSON_PARSE_PATH_PATTERN,
   NODE_ID_PATTERN,
   NODE_TYPES,
   RESERVED_NODE_IDS,
@@ -188,6 +189,10 @@ function collectTemplateStrings(node: Record<string, unknown>): TemplateRef[] {
     }
     case 'knowledge': {
       push('.config.query', config.query)
+      break
+    }
+    case 'json_parse': {
+      push('.config.input', config.input)
       break
     }
     case 'agent': {
@@ -633,6 +638,23 @@ export function validateWorkflowDefinition(
                 }
               }
             })
+          }
+        }
+        break
+      }
+      case 'json_parse': {
+        if (typeof config.input !== 'string') {
+          push(makeError('INVALID_CONFIG', 'json_parse 节点缺少 input', { nodeId: nodeIdForError, path: `${path}.config.input` }))
+        } else if (config.input.length > DEFINITION_LIMITS.MAX_TEMPLATE_LENGTH) {
+          push(makeError('INVALID_CONFIG', `json_parse.input 长度不能超过 ${DEFINITION_LIMITS.MAX_TEMPLATE_LENGTH} 个字符`, { nodeId: nodeIdForError, path: `${path}.config.input` }))
+        }
+        if (config.path !== undefined && config.path !== null) {
+          if (typeof config.path !== 'string') {
+            push(makeError('INVALID_CONFIG', 'json_parse.path 必须是字符串', { nodeId: nodeIdForError, path: `${path}.config.path` }))
+          } else if (config.path.length > DEFINITION_LIMITS.MAX_JSON_PARSE_PATH_LENGTH) {
+            push(makeError('INVALID_CONFIG', `json_parse.path 长度不能超过 ${DEFINITION_LIMITS.MAX_JSON_PARSE_PATH_LENGTH} 个字符`, { nodeId: nodeIdForError, path: `${path}.config.path` }))
+          } else if (config.path !== '' && !JSON_PARSE_PATH_PATTERN.test(config.path)) {
+            push(makeError('INVALID_CONFIG', `json_parse.path 格式不合法：${config.path}`, { nodeId: nodeIdForError, path: `${path}.config.path` }))
           }
         }
         break

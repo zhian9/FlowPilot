@@ -1,11 +1,12 @@
 /**
- * 7 种节点（含 agent，+ unknown 兜底）的 React Flow 自定义节点组件。
+ * 8 种节点（含 agent / json_parse，+ unknown 兜底）的 React Flow 自定义节点组件。
  * 节点只负责展示与 handle 呈现；选中/校验错误状态从编辑器 store 与 React Flow props 读取。
  */
 import { Handle, Position, type NodeProps, type NodeTypes } from '@xyflow/react'
 import {
   BookOpen,
   Bot,
+  Braces,
   CircleAlert,
   Flag,
   GitBranch,
@@ -69,6 +70,11 @@ export const NODE_VISUAL_META: Record<NodeType | 'unknown', NodeVisualMeta> = {
     iconClassName: 'bg-fuchsia-500/15 text-fuchsia-600',
     accentClassName: 'border-l-fuchsia-500',
   },
+  json_parse: {
+    icon: Braces,
+    iconClassName: 'bg-lime-500/15 text-lime-600',
+    accentClassName: 'border-l-lime-500',
+  },
   unknown: {
     icon: CircleAlert,
     iconClassName: 'bg-muted text-muted-foreground',
@@ -114,6 +120,10 @@ function summarizeNode(type: NodeType, config: Record<string, unknown>): string 
       const id = config.modelConfigId
       const tools = Array.isArray(config.tools) ? config.tools.length : 0
       return typeof id === 'number' && id > 0 ? `模型配置 #${id} · ${tools} 个工具` : '未选择模型配置'
+    }
+    case 'json_parse': {
+      const path = typeof config.path === 'string' ? config.path : ''
+      return path ? `路径 ${path}` : '提取整个 JSON'
     }
   }
 }
@@ -278,6 +288,18 @@ function AgentNode({ id, data, selected }: NodeProps<WorkflowGraphNode>) {
   )
 }
 
+function JsonParseNode({ id, data, selected }: NodeProps<WorkflowGraphNode>) {
+  return (
+    <WorkflowNodeCard
+      id={id}
+      kind="json_parse"
+      name={data.name}
+      config={data.config}
+      selected={selected}
+    />
+  )
+}
+
 function UnknownNode({ id, data, selected }: NodeProps<WorkflowGraphNode>) {
   return (
     <WorkflowNodeCard
@@ -300,5 +322,6 @@ export const nodeTypes = {
   http: HttpNode,
   knowledge: KnowledgeNode,
   agent: AgentNode,
+  json_parse: JsonParseNode,
   unknown: UnknownNode,
 } as unknown as NodeTypes

@@ -390,6 +390,117 @@ describe('mock workflow validator', () => {
     expect(errors.some((e) => e.code === 'NON_ANCESTOR_REF' && e.nodeId === 'agent_1')).toBe(true)
   })
 
+  it('json_parse 节点：合法配置与祖先模板引用校验通过', () => {
+    const def = {
+      schemaVersion: 1,
+      nodes: [
+        {
+          id: 'start_1',
+          type: 'start',
+          config: { inputs: [{ name: 'query', type: 'string', required: true, description: '' }] },
+        },
+        {
+          id: 'json_1',
+          type: 'json_parse',
+          name: '解析意图',
+          config: { input: '{{ start_1.query }}', path: 'order.items[0].name' },
+        },
+        {
+          id: 'end_1',
+          type: 'end',
+          config: { outputs: [{ name: 'answer', value: '{{ json_1.value }}' }] },
+        },
+      ],
+      edges: [
+        { id: 'e1', source: 'start_1', sourceHandle: 'out', target: 'json_1', targetHandle: 'in' },
+        { id: 'e2', source: 'json_1', sourceHandle: 'out', target: 'end_1', targetHandle: 'in' },
+      ],
+    }
+    expect(validateWorkflowDefinition(def, ctx)).toEqual([])
+  })
+
+  it('json_parse 节点：path 非法/过长、input 过长、retry 与非祖先引用均报错', () => {
+    const baseNode = {
+      id: 'start_1',
+      type: 'start',
+      config: { inputs: [{ name: 'query', type: 'string', required: true, description: '' }] },
+    }
+    const endNode = {
+      id: 'end_1',
+      type: 'end',
+      config: { outputs: [{ name: 'answer', value: '' }] },
+    }
+    const defWith = (parseNode: Record<string, unknown>) => ({
+      schemaVersion: 1,
+      nodes: [baseNode, parseNode, endNode],
+      edges: [
+        { id: 'e1', source: 'start_1', sourceHandle: 'out', target: 'json_1', targetHandle: 'in' },
+        { id: 'e2', source: 'json_1', sourceHandle: 'out', target: 'end_1', targetHandle: 'in' },
+      ],
+    })
+
+    const pathErrors = validateWorkflowDefinition(
+      defWith({
+        id: 'json_1',
+        type: 'json_parse',
+        config: { input: '{{ start_1.query }}', path: 'order..id' },
+      }),
+      ctx,
+    )
+    expect(pathErrors.some((e) => e.code === 'INVALID_CONFIG' && e.path === 'nodes[1].config.path')).toBe(
+      true,
+    )
+
+    const longPath = validateWorkflowDefinition(
+      defWith({
+        id: 'json_1',
+        type: 'json_parse',
+        config: { input: '{{ start_1.query }}', path: `a${'b'.repeat(200)}` },
+      }),
+      ctx,
+    )
+    expect(longPath.some((e) => e.code === 'INVALID_CONFIG' && e.path === 'nodes[1].config.path')).toBe(
+      true,
+    )
+
+    const longInput = validateWorkflowDefinition(
+      defWith({
+        id: 'json_1',
+        type: 'json_parse',
+        config: { input: 'x'.repeat(2001), path: '' },
+      }),
+      ctx,
+    )
+    expect(longInput.some((e) => e.code === 'INVALID_CONFIG' && e.path === 'nodes[1].config.input')).toBe(
+      true,
+    )
+
+    const retryErrors = validateWorkflowDefinition(
+      defWith({
+        id: 'json_1',
+        type: 'json_parse',
+        retry: { maxAttempts: 2, backoffMs: 500 },
+        config: { input: '{{ start_1.query }}', path: '' },
+      }),
+      ctx,
+    )
+    expect(
+      retryErrors.some((e) => e.code === 'INVALID_CONFIG' && e.path === 'nodes[1].retry'),
+    ).toBe(true)
+
+    const nonAncestor = validateWorkflowDefinition(
+      defWith({
+        id: 'json_1',
+        type: 'json_parse',
+        config: { input: '{{ end_1.answer }}', path: '' },
+      }),
+      ctx,
+    )
+    expect(
+      nonAncestor.some((e) => e.code === 'NON_ANCESTOR_REF' && e.nodeId === 'json_1'),
+    ).toBe(true)
+  })
+
   it('结构校验拒绝非法结构', () => {
     expect(validateDefinitionStructure(null)[0]?.code).toBe('SCHEMA_INVALID')
     expect(validateDefinitionStructure({ schemaVersion: 2, nodes: [], edges: [] })[0]?.code).toBe(

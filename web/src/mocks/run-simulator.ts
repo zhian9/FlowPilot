@@ -311,6 +311,42 @@ function previewText(text: string, max = 120): string {
   return text.length > max ? `${text.slice(0, max)}…` : text
 }
 
+type JsonPathToken = { kind: 'key'; key: string } | { kind: 'index'; index: number }
+
+function parseJsonPath(path: string): JsonPathToken[] | null {
+  const keyPattern = /^[A-Za-z_][A-Za-z0-9_]*/
+  const indexPattern = /^\[(\d+)\]/
+  const tokens: JsonPathToken[] = []
+  let cursor = 0
+  let first = true
+  while (cursor < path.length) {
+    if (first) {
+      const match = keyPattern.exec(path.slice(cursor))
+      if (!match) return null
+      tokens.push({ kind: 'key', key: match[0] })
+      cursor += match[0].length
+      first = false
+      continue
+    }
+    const char = path[cursor]
+    if (char === '.') {
+      cursor += 1
+      const match = keyPattern.exec(path.slice(cursor))
+      if (!match) return null
+      tokens.push({ kind: 'key', key: match[0] })
+      cursor += match[0].length
+    } else if (char === '[') {
+      const match = indexPattern.exec(path.slice(cursor))
+      if (!match) return null
+      tokens.push({ kind: 'index', index: Number(match[1]) })
+      cursor += match[0].length
+    } else {
+      return null
+    }
+  }
+  return tokens
+}
+
 function executeSimNode(
   node: SimNode,
   context: {
@@ -498,6 +534,72 @@ function executeSimNode(
         },
         logs,
       }
+    }
+    case 'json_parse': {
+      const evaluated = evalTemplate(typeof config.input === 'string' ? config.input : '', scope)
+      const path = typeof config.path === 'string' ? config.path : ''
+      const input = { input: evaluated, path }
+      if (typeof evaluated !== 'string') {
+        return {
+          ok: false,
+          input,
+          output: null,
+          errorCode: 'JSON_PARSE_FAILED',
+          errorMessage: 'input 求值结果必须为字符串',
+        }
+      }
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(evaluated)
+      } catch {
+        return {
+          ok: false,
+          input,
+          output: null,
+          errorCode: 'JSON_PARSE_FAILED',
+          errorMessage: 'input 不是合法的 JSON 字符串',
+        }
+      }
+      if (path === '') {
+        return { ok: true, input, output: { value: parsed } }
+      }
+      const tokens = parseJsonPath(path)
+      if (!tokens) {
+        return {
+          ok: false,
+          input,
+          output: null,
+          errorCode: 'JSON_PATH_NOT_FOUND',
+          errorMessage: `路径不存在或格式不合法：${path}`,
+        }
+      }
+      let current: unknown = parsed
+      for (const token of tokens) {
+        if (token.kind === 'index') {
+          if (!Array.isArray(current) || token.index < 0 || token.index >= current.length) {
+            return {
+              ok: false,
+              input,
+              output: null,
+              errorCode: 'JSON_PATH_NOT_FOUND',
+              errorMessage: `路径不存在：${path}`,
+            }
+          }
+          current = current[token.index]
+        } else {
+          if (!isRecord(current) || !Object.prototype.hasOwnProperty.call(current, token.key)) {
+            return {
+              ok: false,
+              input,
+              output: null,
+              errorCode: 'JSON_PATH_NOT_FOUND',
+              errorMessage: `路径不存在：${path}`,
+            }
+          }
+          current = current[token.key]
+        }
+      }
+      return { ok: true, input, output: { value: current } }
     }
     default:
       return { ok: true, input: null, output: {} }

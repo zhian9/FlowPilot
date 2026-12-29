@@ -107,6 +107,16 @@ export const NODE_TYPE_META: Record<NodeType, NodeTypeMeta> = {
     sourceHandles: [HANDLE.OUT],
     description: '自主循环调用模型与工具（知识库 / HTTP）',
   },
+  json_parse: {
+    type: 'json_parse',
+    label: 'JSON 解析',
+    defaultName: 'JSON 解析',
+    defaultTimeoutMs: 5000,
+    supportsRetry: false,
+    targetHandle: HANDLE.IN,
+    sourceHandles: [HANDLE.OUT],
+    description: '解析 JSON 字符串并按静态路径提取字段',
+  },
 }
 
 /** 支持重试配置的节点类型。 */
@@ -119,6 +129,9 @@ export const EDGE_ID_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/
 export const START_INPUT_NAME_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_]{0,31}$/
 /** agent 工具函数名（workflow-engine.md 4.7） */
 export const AGENT_TOOL_NAME_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_]{0,31}$/
+/** json_parse.path 静态路径格式（workflow-engine.md 4.8；空串由校验单独允许） */
+export const JSON_PARSE_PATH_PATTERN =
+  /^[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*|\[\d+\])*$/
 /** start inputs[].name 不能是 run（workflow-engine.md 第 8 节说明）。 */
 export const RESERVED_INPUT_NAMES = ['run'] as const
 
@@ -170,6 +183,7 @@ export const DEFINITION_LIMITS = {
   MAX_AGENT_MAX_ITERATIONS: 10,
   DEFAULT_AGENT_MAX_ITERATIONS: 5,
   MAX_AGENT_TOOL_DESCRIPTION_LENGTH: 200,
+  MAX_JSON_PARSE_PATH_LENGTH: 200,
   DEFAULT_RETRY_MAX_ATTEMPTS: 1,
   DEFAULT_RETRY_BACKOFF_MS: 500,
   /** http 请求禁用请求头 */
@@ -280,6 +294,8 @@ export const RUNTIME_ERROR_LABELS: Record<string, string> = {
   MODEL_CONFIG_NOT_FOUND: '模型配置不存在',
   LLM_CALL_FAILED: '模型调用失败',
   AGENT_MAX_ITERATIONS: 'Agent 达到最大迭代轮数',
+  JSON_PARSE_FAILED: 'JSON 解析失败',
+  JSON_PATH_NOT_FOUND: 'JSON 路径不存在',
   HTTP_REQUEST_FAILED: 'HTTP 请求失败',
   SSRF_BLOCKED: '目标地址被安全策略拒绝',
   KNOWLEDGE_BASE_NOT_FOUND: '知识库不存在',

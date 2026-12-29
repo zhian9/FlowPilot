@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { EDGE_ID_PATTERN, HANDLE, NODE_ID_PATTERN } from './constants'
+import { EDGE_ID_PATTERN, HANDLE, NODE_ID_PATTERN, NODE_TYPE_META } from './constants'
 import { createDefaultDefinition, createDefaultNodeConfig, createEdgeId, createNodeId } from './defaults'
 import { NODE_TYPES, SCHEMA_VERSION } from './types'
 
@@ -49,7 +49,7 @@ describe('createDefaultDefinition', () => {
 })
 
 describe('createDefaultNodeConfig', () => {
-  it('为 7 种节点类型返回可序列化的默认配置对象', () => {
+  it('为 8 种节点类型返回可序列化的默认配置对象', () => {
     for (const type of NODE_TYPES) {
       const config = createDefaultNodeConfig(type)
       expect(typeof config).toBe('object')
@@ -89,6 +89,21 @@ describe('createDefaultNodeConfig', () => {
       maxTokens: 1024,
       maxIterations: 5,
       tools: [],
+    })
+    expect(createDefaultNodeConfig('json_parse')).toEqual({
+      input: '',
+      path: '',
+    })
+  })
+
+  it('json_parse 节点元信息：默认名、默认超时 5000ms、不支持 retry', () => {
+    expect(NODE_TYPE_META.json_parse).toMatchObject({
+      label: 'JSON 解析',
+      defaultName: 'JSON 解析',
+      defaultTimeoutMs: 5000,
+      supportsRetry: false,
+      targetHandle: 'in',
+      sourceHandles: ['out'],
     })
   })
 })

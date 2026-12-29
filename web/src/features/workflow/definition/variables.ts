@@ -7,7 +7,7 @@
  *   例如条件分支各自的 end 可引用本分支内的节点；两分支汇入同一 end 时只能引用分支前的节点；
  * - 输出字段按节点类型给出：start 为 config.inputs[].name；llm.text；condition.result；
  *   http.statusCode/headers/body/truncated；knowledge.chunks/context；
- *   agent.text/iterations/toolCallCount；end 无输出。
+ *   agent.text/iterations/toolCallCount；json_parse.value；end 无输出。
  */
 import { computeDominators, strictlyDominates } from './dominance'
 import { NODE_OUTPUT_FIELDS, RUN_TEMPLATE_FIELDS, type NodeType } from './types'
@@ -50,6 +50,7 @@ const KNOWN_NODE_TYPES: readonly string[] = [
   'http',
   'knowledge',
   'agent',
+  'json_parse',
 ]
 
 function toNodeType(type: string): NodeType | null {
@@ -123,6 +124,7 @@ const TYPE_DISPLAY: Record<NodeType | 'unknown', string> = {
   http: 'HTTP 请求',
   knowledge: '知识库检索',
   agent: 'Agent 工具调用',
+  json_parse: 'JSON 解析',
   unknown: '未知类型',
 }
 

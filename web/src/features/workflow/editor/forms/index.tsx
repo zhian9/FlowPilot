@@ -4,6 +4,7 @@ import { AgentConfigForm } from './AgentConfigForm'
 import { ConditionConfigForm } from './ConditionConfigForm'
 import { EndConfigForm } from './EndConfigForm'
 import { HttpConfigForm } from './HttpConfigForm'
+import { JsonParseConfigForm } from './JsonParseConfigForm'
 import { KnowledgeConfigForm } from './KnowledgeConfigForm'
 import { LlmConfigForm } from './LlmConfigForm'
 import { StartConfigForm } from './StartConfigForm'
@@ -32,6 +33,8 @@ export function NodeTypeForm({ node, variables }: NodeTypeFormProps) {
       return <KnowledgeConfigForm key={key} nodeId={node.id} config={config} variables={variables} />
     case 'agent':
       return <AgentConfigForm key={key} nodeId={node.id} config={config} variables={variables} />
+    case 'json_parse':
+      return <JsonParseConfigForm key={key} nodeId={node.id} config={config} variables={variables} />
     case 'unknown':
       return (
         <p className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">

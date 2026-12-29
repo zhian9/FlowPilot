@@ -152,6 +152,21 @@ test.describe('工作流编辑器 → 调试 → 发布 → 已发布运行 → 
     await expect(page.getByText('已发布 v1').first()).toBeVisible()
     await expect(page.locator('header').getByText('已发布', { exact: true })).toBeVisible()
 
+    // ---------- 版本历史：v1 列表 + 只读定义 ----------
+    await page.getByTestId('editor-versions').click()
+    const versionDialog = page.getByTestId('version-history-dialog')
+    await expect(versionDialog).toBeVisible()
+    const v1Item = page.getByTestId('version-item-1')
+    await expect(v1Item).toBeVisible()
+    await expect(v1Item).toContainText('v1')
+    await expect(v1Item).toContainText('当前线上')
+    await expect(v1Item).toContainText('E2E 首次发布')
+    await expect(page.getByTestId('version-definition')).toContainText('"schemaVersion": 1')
+    await expect(page.getByTestId('version-definition')).toContainText('start_1')
+    await expect(page.getByTestId('version-definition')).toContainText('"type": "condition"')
+    await versionDialog.getByRole('button', { name: '关闭' }).click()
+    await expect(versionDialog).toHaveCount(0)
+
     // ---------- 已发布页运行 → 结果展示 ----------
     await page.getByTestId('editor-back').click()
     await expect(page).toHaveURL(/\/workflows$/)
@@ -187,5 +202,30 @@ test.describe('工作流编辑器 → 调试 → 发布 → 已发布运行 → 
     await page.getByTestId(`run-node-${http}`).click()
     await expect(page.getByTestId('run-node-output')).toContainText('Mock HTTP 响应')
     await expect(page.getByTestId('run-logs')).toContainText('运行结束')
+
+    // ---------- 下线：已发布时显示下线按钮 → 确认 → 回到草稿 ----------
+    await page.goto('/workflows/1/edit')
+    await expect(page.getByTestId('workflow-node-start_1')).toBeVisible()
+    await expect(page.getByTestId('editor-offline')).toBeVisible()
+    await page.getByTestId('editor-offline').click()
+    await expect(page.getByText('下线后工作流回到草稿状态')).toBeVisible()
+    await page.getByTestId('offline-confirm').click()
+    await expect(page.getByText(/已下线工作流/).first()).toBeVisible()
+    await expect(page.locator('header').getByText('草稿', { exact: true })).toBeVisible()
+    await expect(page.getByTestId('editor-offline')).toHaveCount(0)
+
+    // 版本历史保留 v1，但不再标注「当前线上」
+    await page.getByTestId('editor-versions').click()
+    await expect(page.getByTestId('version-item-1')).toBeVisible()
+    await expect(page.getByTestId('version-item-1')).toContainText('v1')
+    await expect(page.getByTestId('version-item-1')).not.toContainText('当前线上')
+    await expect(page.getByTestId('version-item-1')).toHaveAttribute('data-current', 'false')
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('version-history-dialog')).toHaveCount(0)
+
+    // 已发布页不再出现该工作流
+    await page.goto('/published')
+    await expect(page.getByText('还没有已发布的工作流')).toBeVisible()
+    await expect(page.getByTestId('published-card-1')).toHaveCount(0)
   })
 })

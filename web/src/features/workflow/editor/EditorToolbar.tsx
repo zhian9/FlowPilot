@@ -1,4 +1,4 @@
-import { ArrowLeft, Loader2, Play, Save, Send, ShieldCheck } from 'lucide-react'
+import { ArrowLeft, History, Loader2, Play, PowerOff, Save, Send, ShieldCheck } from 'lucide-react'
 
 import type { WorkflowStatus } from '@/api'
 import { Badge } from '@/components/ui/badge'
@@ -20,6 +20,9 @@ interface EditorToolbarProps {
   onToggleDebug: () => void
   onPublish: () => void
   publishing?: boolean
+  onOpenVersions: () => void
+  onOffline: () => void
+  offlineBusy?: boolean
 }
 
 function SaveStatusIndicator() {
@@ -66,7 +69,7 @@ function SaveStatusIndicator() {
   )
 }
 
-/** 编辑器顶部工具栏：返回、工作流名称、保存状态、修订号、调试、校验结果、校验、保存、发布。 */
+/** 编辑器顶部工具栏：返回、工作流名称、保存状态、修订号、调试、校验结果、校验、版本历史、保存、发布、下线（仅已发布时）。 */
 export function EditorToolbar({
   workflowName,
   workflowStatus,
@@ -80,6 +83,9 @@ export function EditorToolbar({
   onToggleDebug,
   onPublish,
   publishing = false,
+  onOpenVersions,
+  onOffline,
+  offlineBusy = false,
 }: EditorToolbarProps) {
   const revision = useEditorStore((state) => state.revision)
   const saveState = useEditorStore((state) => state.saveState)
@@ -162,6 +168,17 @@ export function EditorToolbar({
           type="button"
           variant="outline"
           size="sm"
+          onClick={onOpenVersions}
+          title="查看版本历史"
+          data-testid="editor-versions"
+        >
+          <History />
+          版本历史
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
           onClick={onSave}
           disabled={saveState === 'saving' || saveState === 'conflict'}
           title="保存草稿（Ctrl+S）"
@@ -182,6 +199,21 @@ export function EditorToolbar({
           <Send />
           发布
         </Button>
+        {workflowStatus === 'published' ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+            onClick={onOffline}
+            disabled={offlineBusy}
+            title="下线工作流"
+            data-testid="editor-offline"
+          >
+            <PowerOff />
+            下线
+          </Button>
+        ) : null}
       </div>
     </header>
   )

@@ -180,7 +180,10 @@ web/
 - 连线规则（`definition/connection.ts`，前端即时校验）：禁止自环、禁止连入 `start`、禁止从 `end` 连出、handle 必须匹配（`out` / `true` / `false` → `in`）、禁止重复 `(source, sourceHandle, target)`、条件节点每个分支只能连一条出边、边数上限 200。违反时 toast 提示且不写入边。
 - 删除：选中节点/边后按 Delete / Backspace，或在右侧面板点击删除按钮；删除节点同时删除关联边。
 - 右侧配置面板（P2 占位）：选中节点可编辑名称（≤50）并查看节点 ID、校验错误与配置 JSON 预览；选中边可查看端点并删除；未选中时显示工作流信息、节点/连线数量与操作提示。各类型详细配置表单在 P3 补全。
-- 工具栏：返回、工作流名称与状态、修订号、保存状态、调试、校验结果、校验、保存、发布。发布按钮打开 `PublishDialog`（可选变更说明 ≤500）：先自动保存草稿，再调用 `POST /workflows/{id}/publish`；成功 toast「已发布 v{n}」并更新状态徽标；`40002` 把 `data.errors` 映射到画布并切到校验面板；草稿冲突或保存失败时阻断发布并提示（`ensureSaved`）。
+- 工具栏：返回、工作流名称与状态、修订号、保存状态、调试、校验结果、校验、版本历史、保存、发布、下线（仅 `status=published` 时显示）。
+  - 发布：`PublishDialog`（可选变更说明 ≤500）→ 先自动保存草稿（`ensureSaved`）→ `POST /workflows/{id}/publish`；成功 toast「已发布 v{n}」并把状态更新为已发布；`40002` 把 `data.errors` 映射到画布并切到校验面板；草稿冲突或保存失败时阻断发布并提示；已发布状态下可再次发布生成新版本。
+  - 下线：确认对话框（说明回到草稿状态、线上版本下线、版本历史保留）→ `POST /workflows/{id}/offline`；成功后状态更新为草稿、`publishedVersion` 置空、隐藏下线按钮并 toast；`40901` 等错误在对话框内联展示。
+  - 版本历史（`VersionHistoryDialog`，只读）：`GET /workflows/{id}/versions` 按 version 倒序列出（version、`当前线上` 标注、changelog、createdBy、createdAt；无版本显示空态）；点击版本调用 `GET /workflows/{id}/versions/{version}` 展示元信息与格式化定义的只读 JSON（`JsonView`）；细节加载失败可重试；下线后版本保留但不再标注当前线上。
 - 保存（`PUT /workflows/{id}/draft`）：任何修改后 2 秒防抖自动保存（静默）；手动保存（按钮 / Ctrl+S）带 toast 并展示校验结果；保存携带当前 `revision`，成功后更新 `revision` 与归一化校验结果。`40902` 时进入冲突状态：停止自动保存、禁用保存按钮、显示冲突横幅，用户可选择「重新加载服务端草稿」（放弃本地修改）——不会强制覆盖服务端草稿。离开页面（返回按钮 / 刷新 / 关闭）在存在未保存修改时二次确认。
 - 校验（`POST /workflows/{id}/validate`）：对当前画布（未保存内容也可校验）；结果面板列出 `code / message / 节点或边 / 全局`，点击错误可选中并居中定位节点（或边的两端节点）；错误节点在画布上红色描边并显示警示图标；保存响应中的 `validation` 与 `40002` 的 `data.errors` 同样映射到画布。
 - 纯函数与单元测试：`definition/defaults.ts`（默认定义/默认配置/ID 生成）、`convert.ts`、`validation.ts`、`connection.ts` 均有 Vitest 测试（共 40+ 用例，含往返转换、未知字段保留、多 end、条件分支边、位置缺省、错误映射与连线规则）。
@@ -258,7 +261,7 @@ pnpm test:e2e                           # 自动启动 Vite（127.0.0.1:5173，V
   - `auth.spec.ts`：注册 → 自动登录 → 退出 → 错误密码提示 → 新账号登录 → 重复用户名提示；
   - `models.spec.ts`：创建 chat + embedding 模型配置、掩码展示与明文不出现在页面、连通性测试、类型筛选；
   - `knowledge.spec.ts`：创建知识库（选择 embedding 模型）→ 上传 .md → 轮询到 ready → 检索测试命中（片段/分数/来源）→ 删除文档；
-  - `workflow-editor.spec.ts`：创建工作流 → 编辑器添加并配置 llm / condition / http / end 节点 → 删除默认边并连线（start→llm→condition；true→http→end_1；false→llm_2→end_false）→ 校验通过 → 调试运行（SSE/降级轮询）观察节点状态变化与 skipped、查看节点输出与运行输出 → 保存 → 发布 v1 → 已发布页运行并看到结果 → 运行记录列表与详情（节点、输出、日志）；
+  - `workflow-editor.spec.ts`：创建工作流 → 编辑器添加并配置 llm / condition / http / end 节点 → 删除默认边并连线（start→llm→condition；true→http→end_1；false→llm_2→end_false）→ 校验通过 → 调试运行（SSE/降级轮询）观察节点状态变化与 skipped、查看节点输出与运行输出 → 保存 → 发布 v1 → 版本历史可见 v1（当前线上）与只读定义 → 已发布页运行并看到结果 → 运行记录列表与详情（节点、输出、日志）→ 下线（确认框）回到草稿 → 版本历史仍保留 v1 且不再标注当前线上 → 已发布页不再出现该工作流；
   - `guards.spec.ts`：未登录访问 `/workflows` 重定向到 `/login`；新用户访问他人运行详情/编辑器返回 40401 错误页、运行记录为空。
 - 辅助方法在 `e2e/helpers.ts`（登录/注册/退出、Mock API 调用、节点 ID 枚举、拖拽连线等）；连线拖拽会先朝目标方向移动再落点，避免触发 React Flow 的 `autoPanOnConnect` 导致坐标偏移。
 

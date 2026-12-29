@@ -26,7 +26,10 @@ import { EditorToolbar } from './EditorToolbar'
 import { FlowCanvas } from './FlowCanvas'
 import { NodeConfigPanel } from './NodeConfigPanel'
 import { NodePalette } from './NodePalette'
+import { ConfirmDialog } from '@/components/common/ConfirmDialog'
+
 import { PublishDialog } from './PublishDialog'
+import { VersionHistoryDialog } from './VersionHistoryDialog'
 import { useEditorStore } from './store'
 import { useAutosave } from './useAutosave'
 import { ValidationPanel, type ValidationRow } from './ValidationPanel'
@@ -52,6 +55,11 @@ export function EditorWorkspace({ workflow }: EditorWorkspaceProps) {
   const [publishError, setPublishError] = useState<string | null>(null)
   const [changelog, setChangelog] = useState('')
   const [publishedVersion, setPublishedVersion] = useState<number | null>(workflow.publishedVersion)
+  const [workflowStatus, setWorkflowStatus] = useState(workflow.status)
+  const [offlineOpen, setOfflineOpen] = useState(false)
+  const [offlining, setOfflining] = useState(false)
+  const [offlineError, setOfflineError] = useState<string | null>(null)
+  const [versionsOpen, setVersionsOpen] = useState(false)
 
   const saveState = useEditorStore((state) => state.saveState)
   const saveError = useEditorStore((state) => state.saveError)
@@ -204,6 +212,7 @@ export function EditorWorkspace({ workflow }: EditorWorkspaceProps) {
       const result = await workflowsApi.publish(workflowId, {
         ...(trimmedChangelog ? { changelog: trimmedChangelog } : {}),
       })
+      setWorkflowStatus('published')
       setPublishedVersion(result.version)
       setPublishOpen(false)
       setChangelog('')
@@ -221,6 +230,23 @@ export function EditorWorkspace({ workflow }: EditorWorkspaceProps) {
       setPublishing(false)
     }
   }, [changelog, ensureSaved, publishing, workflowId])
+
+  const handleConfirmOffline = useCallback(async () => {
+    if (offlining) return
+    setOfflining(true)
+    setOfflineError(null)
+    try {
+      const updated = await workflowsApi.offline(workflowId)
+      setWorkflowStatus(updated.status)
+      setPublishedVersion(updated.publishedVersion)
+      setOfflineOpen(false)
+      toast.success('已下线工作流，线上版本已下线，版本历史已保留')
+    } catch (error) {
+      setOfflineError(getErrorMessage(error, '下线失败，请稍后重试'))
+    } finally {
+      setOfflining(false)
+    }
+  }, [offlining, workflowId])
 
   const hasUnsavedChanges = useCallback(() => {
     const state = useEditorStore.getState()
@@ -309,7 +335,7 @@ export function EditorWorkspace({ workflow }: EditorWorkspaceProps) {
     <div className="flex h-screen min-w-[1100px] flex-col overflow-hidden bg-background">
       <EditorToolbar
         workflowName={workflow.name}
-        workflowStatus={publishedVersion !== null ? 'published' : workflow.status}
+        workflowStatus={workflowStatus}
         onBack={handleBack}
         onSave={handleManualSave}
         onValidate={() => void handleValidate()}
@@ -325,6 +351,12 @@ export function EditorWorkspace({ workflow }: EditorWorkspaceProps) {
           setPublishOpen(true)
         }}
         publishing={publishing}
+        onOpenVersions={() => setVersionsOpen(true)}
+        onOffline={() => {
+          setOfflineError(null)
+          setOfflineOpen(true)
+        }}
+        offlineBusy={offlining}
       />
 
       {saveState === 'conflict' ? (
@@ -363,6 +395,28 @@ export function EditorWorkspace({ workflow }: EditorWorkspaceProps) {
           </Button>
         </div>
       ) : null}
+
+      <ConfirmDialog
+        open={offlineOpen}
+        onOpenChange={(next) => {
+          if (!offlining) setOfflineOpen(next)
+        }}
+        title="下线工作流"
+        description="下线后工作流回到草稿状态，线上版本将不再出现在「已发布」列表且无法被运行；版本历史会保留，之后可再次发布生成新版本。确定下线吗？"
+        confirmLabel="确认下线"
+        destructive
+        loading={offlining}
+        error={offlineError}
+        onConfirm={() => void handleConfirmOffline()}
+        confirmTestId="offline-confirm"
+      />
+
+      <VersionHistoryDialog
+        open={versionsOpen}
+        onOpenChange={setVersionsOpen}
+        workflowId={workflowId}
+        currentVersion={workflowStatus === 'published' ? publishedVersion : null}
+      />
 
       <PublishDialog
         open={publishOpen}
@@ -409,13 +463,7 @@ export function EditorWorkspace({ workflow }: EditorWorkspaceProps) {
           className="w-[340px] shrink-0 overflow-y-auto border-l bg-background"
           aria-label="节点配置面板"
         >
-          <NodeConfigPanel
-            workflow={
-              publishedVersion !== null
-                ? { ...workflow, status: 'published', publishedVersion }
-                : workflow
-            }
-          />
+          <NodeConfigPanel workflow={{ ...workflow, status: workflowStatus, publishedVersion }} />
         </aside>
       </div>
     </div>

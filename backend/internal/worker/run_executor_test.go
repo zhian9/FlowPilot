@@ -524,11 +524,57 @@ func TestWorkerProcessRunPendingToSucceeded(t *testing.T) {
 		t.Error("end_1 outputTruncated = true")
 	}
 	logs := f.store.getLogs(100)
-	if len(logs) != 1 || logs[0].Message != "llm called" || logs[0].Level != "info" || logs[0].NodeID != "llm_1" {
-		t.Errorf("logs = %+v", logs)
+	var llmLog *execution.RunLog
+	byMessage := make(map[string]*execution.RunLog, len(logs))
+	for _, l := range logs {
+		byMessage[l.Message] = l
+		if l.Message == "llm called" {
+			llmLog = l
+		}
 	}
-	if logs[0].NodeRunID == nil || *logs[0].NodeRunID != nodesMap["llm_1"].ID {
-		t.Errorf("log nodeRunID = %v, want %d", logs[0].NodeRunID, nodesMap["llm_1"].ID)
+	if llmLog == nil || llmLog.Level != "info" || llmLog.NodeID != "llm_1" {
+		t.Errorf("logs = %+v, want llm called entry for llm_1", logs)
+	} else if llmLog.NodeRunID == nil || *llmLog.NodeRunID != nodesMap["llm_1"].ID {
+		t.Errorf("log nodeRunID = %v, want %d", llmLog.NodeRunID, nodesMap["llm_1"].ID)
+	}
+	for _, msg := range []string{"运行开始", "开始 开始执行", "开始 执行完成", "大语言模型 开始执行", "大语言模型 执行完成", "结束 开始执行", "结束 执行完成", "运行结束：succeeded"} {
+		if byMessage[msg] == nil {
+			t.Errorf("missing log %q in %+v", msg, logs)
+		}
+	}
+	runStart := byMessage["运行开始"]
+	if runStart == nil || runStart.Level != "info" || runStart.NodeID != "" || runStart.NodeRunID != nil {
+		t.Errorf("run start log = %+v", runStart)
+	} else {
+		var fields map[string]any
+		if err := json.Unmarshal(runStart.Fields, &fields); err != nil {
+			t.Errorf("decode run start fields: %v", err)
+		} else if fields["workflowId"] != float64(10) || fields["mode"] != "debug" || fields["triggerSource"] != "web_debug" {
+			t.Errorf("run start fields = %v", fields)
+		}
+	}
+	runFinish := byMessage["运行结束：succeeded"]
+	if runFinish == nil || runFinish.Level != "info" || runFinish.NodeID != "" || runFinish.NodeRunID != nil {
+		t.Errorf("run finish log = %+v", runFinish)
+	} else {
+		var fields map[string]any
+		if err := json.Unmarshal(runFinish.Fields, &fields); err != nil {
+			t.Errorf("decode run finish fields: %v", err)
+		} else if fields["status"] != "succeeded" || fields["durationMs"] == nil {
+			t.Errorf("run finish fields = %v", fields)
+		}
+	}
+	for nodeName, nodeID := range map[string]string{"开始": "start_1", "大语言模型": "llm_1", "结束": "end_1"} {
+		for _, suffix := range []string{" 开始执行", " 执行完成"} {
+			entry := byMessage[nodeName+suffix]
+			if entry == nil {
+				t.Errorf("missing lifecycle log %q", nodeName+suffix)
+				continue
+			}
+			if entry.NodeID != nodeID || entry.NodeRunID == nil || *entry.NodeRunID != nodesMap[nodeID].ID {
+				t.Errorf("lifecycle log %q = %+v, want nodeID %s nodeRunID %d", nodeName+suffix, entry, nodeID, nodesMap[nodeID].ID)
+			}
+		}
 	}
 	if _, err := f.rdb.Get(context.Background(), leaseKey(100)).Result(); !errors.Is(err, goredis.Nil) {
 		t.Errorf("lease not released after run: err = %v", err)
@@ -610,6 +656,53 @@ func TestWorkerCancelPendingRunBeforeClaim(t *testing.T) {
 	if nodes := f.store.getNodes(300); len(nodes) != 0 {
 		t.Errorf("node runs created for canceled pending run: %v", nodes)
 	}
+	logs := f.store.getLogs(300)
+	var finishLog *execution.RunLog
+	for _, l := range logs {
+		if l.Message == "运行结束：canceled（RUN_CANCELED）" {
+			finishLog = l
+		}
+	}
+	if finishLog == nil || finishLog.Level != "info" || finishLog.NodeID != "" || finishLog.NodeRunID != nil {
+		t.Fatalf("logs = %+v, want run finish log for pending cancellation", logs)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(finishLog.Fields, &fields); err != nil {
+		t.Fatalf("decode finish log fields: %v", err)
+	}
+	if fields["status"] != "canceled" || fields["errorCode"] != engine.CodeRunCanceled {
+		t.Errorf("finish log fields = %v", fields)
+	}
+}
+
+func TestWorkerInvalidDefinitionWritesRunLogs(t *testing.T) {
+	t.Parallel()
+	f := newWorkerFixture(t, func(ctx context.Context, req engine.NodeRequest) (engine.NodeResult, error) {
+		t.Error("node must not execute for an invalid definition snapshot")
+		return engine.NodeResult{}, nil
+	})
+	run := newPendingRun(t, 350)
+	run.DefinitionSnapshot = execution.JSONBlob(`{not-json`)
+	f.store.seedRun(run)
+
+	if err := f.worker.processRun(context.Background(), 350); err != nil {
+		t.Fatalf("processRun() error = %v", err)
+	}
+	final := f.store.getRun(350)
+	if final.Status != "failed" || final.ErrorCode == nil || *final.ErrorCode != engine.CodeInternalError {
+		t.Fatalf("run = %+v, want failed INTERNAL_ERROR", final)
+	}
+	logs := f.store.getLogs(350)
+	messages := make(map[string]bool, len(logs))
+	for _, l := range logs {
+		messages[l.Message] = true
+	}
+	if !messages["运行开始"] {
+		t.Errorf("logs = %+v, want 运行开始", logs)
+	}
+	if !messages["运行结束：failed（INTERNAL_ERROR）"] {
+		t.Errorf("logs = %+v, want 运行结束：failed（INTERNAL_ERROR）", logs)
+	}
 }
 
 func TestWorkerCancelRunningRunViaControlChannel(t *testing.T) {
@@ -663,6 +756,15 @@ func TestWorkerCancelRunningRunViaControlChannel(t *testing.T) {
 	}
 	if nodesMap["end_1"].Status != "pending" {
 		t.Errorf("end_1 = %+v, want pending", nodesMap["end_1"])
+	}
+	logs := f.store.getLogs(400)
+	byMessage := make(map[string]*execution.RunLog, len(logs))
+	for _, l := range logs {
+		byMessage[l.Message] = l
+	}
+	if byMessage["运行开始"] == nil || byMessage["大语言模型 已取消"] == nil ||
+		byMessage["运行结束：canceled（RUN_CANCELED）"] == nil {
+		t.Errorf("logs = %+v, want run start, node cancel and run finish entries", logs)
 	}
 }
 

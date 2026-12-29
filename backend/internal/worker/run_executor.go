@@ -70,6 +70,8 @@ func (w *Worker) processRun(ctx context.Context, runID int64) error {
 			return err
 		}
 		if updated {
+			logWriter := w.newRunLogWriter(ctx, runID)
+			writeRunFinishedLog(logWriter, ctx, runID, engine.RunStatusCanceled, engine.CodeRunCanceled, 0, now)
 			w.publishRunFinished(ctx, runID, "canceled", engine.CodeRunCanceled, "运行已取消", 0, now, nil)
 		}
 		return nil
@@ -109,12 +111,32 @@ func (w *Worker) processRun(ctx context.Context, runID int64) error {
 		})
 	}
 
+	logWriter := w.newRunLogWriter(ctx, runID)
+	if newlyStarted {
+		logWriter.WriteLog(context.WithoutCancel(ctx), scheduler.LogEntry{
+			RunID:   runID,
+			Level:   "info",
+			Message: "运行开始",
+			Fields: map[string]any{
+				"workflowId":    run.WorkflowID,
+				"mode":          run.RunMode,
+				"triggerSource": run.TriggerSource,
+			},
+			At: startedAt,
+		})
+	}
+
 	def, parseErrs := definition.Parse(run.DefinitionSnapshot)
 	if len(parseErrs) > 0 {
 		w.log.Error("run definition snapshot is invalid", "runId", runID, "errors", len(parseErrs))
 		finishedAt := w.now().UTC()
+		dur := finishedAt.Sub(startedAt).Milliseconds()
+		if dur < 0 {
+			dur = 0
+		}
+		writeRunFinishedLog(logWriter, ctx, runID, engine.RunStatusFailed, engine.CodeInternalError, dur, finishedAt)
 		return w.finalizeRun(ctx, runID, "failed", engine.CodeInternalError, "运行定义快照无效",
-			finishedAt.Sub(startedAt).Milliseconds(), finishedAt, nil, nil)
+			dur, finishedAt, nil, nil)
 	}
 
 	// Ensure every node has a node_runs row (pending) and reset interrupted
@@ -207,18 +229,6 @@ func (w *Worker) processRun(ctx context.Context, runID int64) error {
 		<-leaseDone
 	}()
 
-	logCount, err := w.store.CountLogs(ctx, runID)
-	if err != nil {
-		w.log.Warn("count run logs failed", "runId", runID, "err", err)
-		logCount = 0
-	}
-	logWriter := &runLogWriter{
-		store:  w.store,
-		events: w.events,
-		runID:  runID,
-		count:  logCount,
-		log:    w.log,
-	}
 	observer := &runObserver{worker: w, runID: runID}
 
 	res, schedErr := scheduler.Run(runCtx, scheduler.Options{
@@ -245,6 +255,7 @@ func (w *Worker) processRun(ctx context.Context, runID int64) error {
 		if dur < 0 {
 			dur = 0
 		}
+		writeRunFinishedLog(logWriter, ctx, runID, engine.RunStatusFailed, engine.CodeInternalError, dur, finishedAt)
 		return w.finalizeRun(ctx, runID, "failed", engine.CodeInternalError, "引擎内部错误", dur, finishedAt, nil, nil)
 	}
 
@@ -265,7 +276,50 @@ func (w *Worker) processRun(ctx context.Context, runID int64) error {
 			outputForEvent = val
 		}
 	}
+	writeRunFinishedLog(logWriter, ctx, runID, res.Status, res.ErrorCode, res.DurationMs, res.FinishedAt)
 	return w.finalizeRun(ctx, runID, res.Status, res.ErrorCode, res.ErrorMessage, res.DurationMs, res.FinishedAt, outputBytes, outputForEvent)
+}
+
+func (w *Worker) newRunLogWriter(ctx context.Context, runID int64) *runLogWriter {
+	logCount, err := w.store.CountLogs(ctx, runID)
+	if err != nil {
+		w.log.Warn("count run logs failed", "runId", runID, "err", err)
+		logCount = 0
+	}
+	return &runLogWriter{
+		store:  w.store,
+		events: w.events,
+		runID:  runID,
+		count:  logCount,
+		log:    w.log,
+	}
+}
+
+// writeRunFinishedLog records a run-level summary log before finalization so
+// even very fast runs always leave at least start/finish logs behind.
+func writeRunFinishedLog(logWriter *runLogWriter, ctx context.Context, runID int64, status, errorCode string, durationMs int64, finishedAt time.Time) {
+	level := "info"
+	if status == engine.RunStatusFailed {
+		level = "warn"
+	}
+	message := "运行结束：" + status
+	if errorCode != "" {
+		message += "（" + errorCode + "）"
+	}
+	fields := map[string]any{
+		"status":     status,
+		"durationMs": durationMs,
+	}
+	if errorCode != "" {
+		fields["errorCode"] = errorCode
+	}
+	logWriter.WriteLog(context.WithoutCancel(ctx), scheduler.LogEntry{
+		RunID:   runID,
+		Level:   level,
+		Message: message,
+		Fields:  fields,
+		At:      finishedAt,
+	})
 }
 
 func (w *Worker) finalizeRun(ctx context.Context, runID int64, status, errorCode, errorMessage string, durationMs int64, finishedAt time.Time, outputBytes []byte, outputForEvent any) error {

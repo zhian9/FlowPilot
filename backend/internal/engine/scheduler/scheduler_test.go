@@ -452,9 +452,11 @@ func TestSchedulerConditionBranches(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			obs := newFakeObserver()
+			logs := &logCollector{}
 			opts := baseOpts(reg, obs, newFakeClock(), d)
 			opts.Input = map[string]any{"q": tt.input}
 			opts.RawInput = map[string]any{"q": tt.input}
+			opts.Logs = logs
 			res, err := Run(context.Background(), opts)
 			if err != nil {
 				t.Fatalf("Run() error = %v", err)
@@ -486,6 +488,20 @@ func TestSchedulerConditionBranches(t *testing.T) {
 			}
 			if len(obs.startedFor("llm_f")) != 0 && tt.input == "yes" {
 				t.Error("skipped llm_f was started")
+			}
+			skipLogged := make(map[string]bool)
+			for _, e := range logs.snapshot() {
+				if strings.HasSuffix(e.Message, " 被跳过（分支未命中）") {
+					skipLogged[e.NodeID] = true
+					if e.Level != "info" || e.RunID != 42 || e.Fields["nodeType"] == "" {
+						t.Errorf("skip log = %+v", e)
+					}
+				}
+			}
+			for _, id := range tt.wantSkip {
+				if !skipLogged[id] {
+					t.Errorf("missing skip log for %s in %+v", id, logs.snapshot())
+				}
 			}
 		})
 	}
@@ -631,8 +647,10 @@ func TestSchedulerFailureFastTermination(t *testing.T) {
 		dEdge("e4", "unstarted", "out", "end_1"),
 	)
 	obs := newFakeObserver()
+	logs := &logCollector{}
 	opts := baseOpts(reg, obs, newFakeClock(), d)
 	opts.Parallelism = 2
+	opts.Logs = logs
 	res, err := Run(context.Background(), opts)
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
@@ -663,6 +681,25 @@ func TestSchedulerFailureFastTermination(t *testing.T) {
 	if fin := obs.finishedFor("end_1"); len(fin) != 0 {
 		t.Errorf("end_1 finished events = %+v, want none", fin)
 	}
+	var badErrLog, slowCancelLog *LogEntry
+	for _, e := range logs.snapshot() {
+		if e.NodeID == "bad" && e.Message == "bad 执行失败：boom" {
+			cp := e
+			badErrLog = &cp
+		}
+		if e.NodeID == "slow" && e.Message == "slow 已取消" {
+			cp := e
+			slowCancelLog = &cp
+		}
+	}
+	if badErrLog == nil || badErrLog.Level != "error" || badErrLog.Fields["errorCode"] != engine.CodeHTTPRequestFailed ||
+		badErrLog.NodeRunID == 0 || badErrLog.NodeRunID != badFin[0].NodeRunID {
+		t.Errorf("bad failure log = %+v", badErrLog)
+	}
+	if slowCancelLog == nil || slowCancelLog.Level != "info" || slowCancelLog.NodeRunID == 0 ||
+		slowCancelLog.NodeRunID != fin[0].NodeRunID || slowCancelLog.Fields["durationMs"] == nil {
+		t.Errorf("slow cancel log = %+v", slowCancelLog)
+	}
 }
 
 func TestSchedulerRetryThenSuccess(t *testing.T) {
@@ -686,7 +723,10 @@ func TestSchedulerRetryThenSuccess(t *testing.T) {
 	)
 	obs := newFakeObserver()
 	clock := newFakeClock()
-	res, err := Run(context.Background(), baseOpts(reg, obs, clock, d))
+	logs := &logCollector{}
+	opts := baseOpts(reg, obs, clock, d)
+	opts.Logs = logs
+	res, err := Run(context.Background(), opts)
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -724,6 +764,45 @@ func TestSchedulerRetryThenSuccess(t *testing.T) {
 	}
 	if fin[0].StartedAt == nil || fin[0].FinishedAt == nil || fin[0].DurationMs == nil {
 		t.Errorf("finished times = %+v", fin[0])
+	}
+	var startLogs, retryLogs []LogEntry
+	var finishLog *LogEntry
+	for _, e := range logs.snapshot() {
+		if e.NodeID != "http_1" {
+			continue
+		}
+		if e.RunID != 42 || e.NodeRunID == 0 || e.NodeRunID != fin[0].NodeRunID {
+			t.Errorf("http_1 lifecycle log = %+v, want runID 42 nodeRunID %d", e, fin[0].NodeRunID)
+		}
+		switch {
+		case e.Message == "http_1 开始执行":
+			startLogs = append(startLogs, e)
+		case strings.HasPrefix(e.Message, "http_1 执行失败，准备重试"):
+			retryLogs = append(retryLogs, e)
+		case e.Message == "http_1 执行完成":
+			cp := e
+			finishLog = &cp
+		}
+	}
+	if len(startLogs) != 3 {
+		t.Fatalf("http_1 start logs = %+v, want 3", startLogs)
+	}
+	for i, e := range startLogs {
+		if e.Level != "info" || e.Fields["attempt"] != i+1 || e.Fields["nodeType"] != definition.NodeTypeHTTP {
+			t.Errorf("start log[%d] = %+v", i, e)
+		}
+	}
+	if len(retryLogs) != 2 {
+		t.Fatalf("http_1 retry logs = %+v, want 2", retryLogs)
+	}
+	for i, e := range retryLogs {
+		if e.Level != "warn" || e.Fields["attempt"] != i+1 || e.Fields["nextAttempt"] != i+2 ||
+			e.Fields["errorCode"] != engine.CodeHTTPRequestFailed {
+			t.Errorf("retry log[%d] = %+v", i, e)
+		}
+	}
+	if finishLog == nil || finishLog.Level != "info" || finishLog.Fields["attempt"] != 3 || finishLog.Fields["durationMs"] == nil {
+		t.Errorf("finish log = %+v", finishLog)
 	}
 }
 
@@ -950,8 +1029,10 @@ func TestSchedulerParentCancel(t *testing.T) {
 		dEdge("e2", "http_1", "out", "end_1"),
 	)
 	obs := newFakeObserver()
+	logs := &logCollector{}
 	ctx, cancel := context.WithCancel(context.Background())
 	opts := baseOpts(reg, obs, newFakeClock(), d)
+	opts.Logs = logs
 	done := make(chan struct{})
 	var res Result
 	var runErr error
@@ -975,6 +1056,15 @@ func TestSchedulerParentCancel(t *testing.T) {
 	fin := obs.finishedFor("http_1")
 	if len(fin) != 1 || fin[0].Status != engine.NodeStatusCanceled {
 		t.Errorf("in-flight node = %+v, want canceled", fin)
+	}
+	cancelLogged := false
+	for _, e := range logs.snapshot() {
+		if e.NodeID == "http_1" && e.Message == "http_1 已取消" && e.Level == "info" && e.NodeRunID == fin[0].NodeRunID {
+			cancelLogged = true
+		}
+	}
+	if !cancelLogged {
+		t.Errorf("missing cancel log in %+v", logs.snapshot())
 	}
 }
 
@@ -1068,15 +1158,31 @@ func TestSchedulerUnregisteredExecutor(t *testing.T) {
 		dEdge("e2", "llm_1", "out", "end_1"),
 	)
 	obs := newFakeObserver()
-	res, err := Run(context.Background(), baseOpts(reg, obs, newFakeClock(), d))
+	logs := &logCollector{}
+	opts := baseOpts(reg, obs, newFakeClock(), d)
+	opts.Logs = logs
+	res, err := Run(context.Background(), opts)
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
 	if res.Status != engine.RunStatusFailed || res.ErrorCode != engine.CodeNodeExecutionFailed {
 		t.Fatalf("Result = %+v", res)
 	}
-	if fin := obs.finishedFor("llm_1"); len(fin) != 1 || fin[0].Status != engine.NodeStatusFailed || fin[0].Attempt != 1 {
+	fin := obs.finishedFor("llm_1")
+	if len(fin) != 1 || fin[0].Status != engine.NodeStatusFailed || fin[0].Attempt != 1 {
 		t.Errorf("llm_1 = %+v", fin)
+	}
+	var failureLog *LogEntry
+	for _, e := range logs.snapshot() {
+		if e.NodeID == "llm_1" && strings.HasPrefix(e.Message, "llm_1 执行失败") {
+			cp := e
+			failureLog = &cp
+		}
+	}
+	if failureLog == nil || failureLog.Level != "error" ||
+		failureLog.Message != "llm_1 执行失败：节点类型 llm 未注册执行器" ||
+		failureLog.Fields["errorCode"] != engine.CodeNodeExecutionFailed {
+		t.Errorf("unregistered executor log = %+v", failureLog)
 	}
 }
 
@@ -1228,10 +1334,18 @@ func TestSchedulerLogsForwardedWithNodeRunID(t *testing.T) {
 		t.Fatalf("Run() error = %v", err)
 	}
 	entries := logs.snapshot()
-	if len(entries) != 1 {
-		t.Fatalf("logs = %+v, want 1 entry", entries)
+	var found *LogEntry
+	lifecycle := make(map[string]bool)
+	for i := range entries {
+		if entries[i].Message == "doing http" {
+			found = &entries[i]
+		}
+		lifecycle[entries[i].Message] = true
 	}
-	e := entries[0]
+	if found == nil {
+		t.Fatalf("logs = %+v, want entry with message %q", entries, "doing http")
+	}
+	e := *found
 	if e.RunID != 42 || e.NodeID != "http_1" || e.Level != "info" || e.Message != "doing http" {
 		t.Errorf("log entry = %+v", e)
 	}
@@ -1240,6 +1354,12 @@ func TestSchedulerLogsForwardedWithNodeRunID(t *testing.T) {
 	}
 	if e.Fields["url"] != "https://example.com" {
 		t.Errorf("fields = %v", e.Fields)
+	}
+	// Every node attempt now emits lifecycle logs around executor logs.
+	for _, msg := range []string{"start_1 开始执行", "start_1 执行完成", "http_1 开始执行", "http_1 执行完成", "end_1 开始执行", "end_1 执行完成"} {
+		if !lifecycle[msg] {
+			t.Errorf("missing lifecycle log %q in %+v", msg, entries)
+		}
 	}
 }
 

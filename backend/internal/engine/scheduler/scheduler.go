@@ -397,6 +397,9 @@ func (s *scheduler) resolveReady() ([]*nodeRuntime, error) {
 			if err := s.observer.NodeFinished(s.hookCtx, ev); err != nil {
 				return nil, fmt.Errorf("persist skipped node %s: %w", id, err)
 			}
+			s.writeLog(rt.nodeRunID, id, "info", nodeLabel(rt.node)+" 被跳过（分支未命中）", map[string]any{
+				"nodeType": rt.node.Type,
+			})
 			s.resolveOutgoing(rt.node, engine.NodeStatusSkipped, nil)
 			skippedAny = true
 		}
@@ -563,13 +566,22 @@ func (s *scheduler) launch(rt *nodeRuntime, runCtx context.Context, results chan
 }
 
 func (s *scheduler) executeNode(runCtx context.Context, node *definition.Node, scope map[string]any, existingNodeRunID int64) nodeOutcome {
+	name := nodeLabel(node)
 	exec, ok := s.opts.Registry.Get(node.Type)
 	if !ok {
 		now := s.nowTime()
+		err := engine.NewNodeError(engine.CodeNodeExecutionFailed, fmt.Sprintf("节点类型 %s 未注册执行器", node.Type), false, nil)
+		s.writeLog(existingNodeRunID, node.ID, "error", name+" 执行失败："+err.Message, map[string]any{
+			"attempt":    1,
+			"durationMs": 0,
+			"errorCode":  err.Code,
+			"nodeType":   node.Type,
+		})
 		return nodeOutcome{
 			node:       node,
+			nodeRunID:  existingNodeRunID,
 			failed:     true,
-			err:        engine.NewNodeError(engine.CodeNodeExecutionFailed, fmt.Sprintf("节点类型 %s 未注册执行器", node.Type), false, nil),
+			err:        err,
 			attempt:    1,
 			started:    false,
 			startedAt:  now,
@@ -624,6 +636,10 @@ func (s *scheduler) executeNode(runCtx context.Context, node *definition.Node, s
 		if id > 0 {
 			nodeRunID = id
 		}
+		s.writeLog(nodeRunID, node.ID, "info", name+" 开始执行", map[string]any{
+			"attempt":  attempt,
+			"nodeType": node.Type,
+		})
 
 		attemptCtx, cancel := context.WithTimeout(runCtx, timeout)
 		req := engine.NodeRequest{
@@ -662,6 +678,11 @@ func (s *scheduler) executeNode(runCtx context.Context, node *definition.Node, s
 			execErr = engine.NewNodeError(engine.CodeNodeTimeout, "节点执行超时", true, nil)
 		}
 		if execErr == nil {
+			s.writeLog(nodeRunID, node.ID, "info", name+" 执行完成", map[string]any{
+				"attempt":    attempt,
+				"durationMs": lastDuration.Milliseconds(),
+				"nodeType":   node.Type,
+			})
 			return nodeOutcome{
 				node:       node,
 				nodeRunID:  nodeRunID,
@@ -677,6 +698,12 @@ func (s *scheduler) executeNode(runCtx context.Context, node *definition.Node, s
 		}
 		nodeErr := toNodeError(execErr)
 		if !nodeErr.Retryable || attempt >= maxAttempts {
+			s.writeLog(nodeRunID, node.ID, "error", name+" 执行失败："+nodeErr.Message, map[string]any{
+				"attempt":    attempt,
+				"durationMs": lastDuration.Milliseconds(),
+				"errorCode":  nodeErr.Code,
+				"nodeType":   node.Type,
+			})
 			return nodeOutcome{
 				node:       node,
 				nodeRunID:  nodeRunID,
@@ -691,6 +718,14 @@ func (s *scheduler) executeNode(runCtx context.Context, node *definition.Node, s
 			}
 		}
 		delay := time.Duration(node.Retry.BackoffMs) * time.Millisecond * (1 << (attempt - 1))
+		s.writeLog(nodeRunID, node.ID, "warn", name+" 执行失败，准备重试："+nodeErr.Message, map[string]any{
+			"attempt":     attempt,
+			"nextAttempt": attempt + 1,
+			"backoffMs":   delay.Milliseconds(),
+			"durationMs":  lastDuration.Milliseconds(),
+			"errorCode":   nodeErr.Code,
+			"nodeType":    node.Type,
+		})
 		if delay > 0 {
 			if err := s.sleep(runCtx, delay); err != nil {
 				return nodeOutcome{
@@ -734,19 +769,33 @@ func toNodeError(err error) *engine.NodeError {
 
 func (s *scheduler) logFunc(nodeRunID int64, nodeID string) func(level, msg string, fields map[string]any) {
 	return func(level, msg string, fields map[string]any) {
-		if s.opts.Logs == nil {
-			return
-		}
-		s.opts.Logs.WriteLog(s.hookCtx, LogEntry{
-			RunID:     s.opts.RunID,
-			NodeRunID: nodeRunID,
-			NodeID:    nodeID,
-			Level:     level,
-			Message:   msg,
-			Fields:    fields,
-			At:        s.nowTime(),
-		})
+		s.writeLog(nodeRunID, nodeID, level, msg, fields)
 	}
+}
+
+func (s *scheduler) writeLog(nodeRunID int64, nodeID, level, msg string, fields map[string]any) {
+	if s.opts.Logs == nil {
+		return
+	}
+	s.opts.Logs.WriteLog(s.hookCtx, LogEntry{
+		RunID:     s.opts.RunID,
+		NodeRunID: nodeRunID,
+		NodeID:    nodeID,
+		Level:     level,
+		Message:   msg,
+		Fields:    fields,
+		At:        s.nowTime(),
+	})
+}
+
+func nodeLabel(node *definition.Node) string {
+	if node == nil {
+		return ""
+	}
+	if node.Name != "" {
+		return node.Name
+	}
+	return node.ID
 }
 
 func (s *scheduler) finishedEvent(rt *nodeRuntime, at time.Time) NodeEvent {
@@ -842,6 +891,14 @@ func (s *scheduler) applyCanceledOutcome(out nodeOutcome) error {
 	if err := s.observer.NodeFinished(s.hookCtx, s.finishedEvent(rt, finished)); err != nil {
 		return fmt.Errorf("persist node cancel %s: %w", out.node.ID, err)
 	}
+	fields := map[string]any{
+		"attempt":  out.attempt,
+		"nodeType": out.node.Type,
+	}
+	if rt.durationMs != nil {
+		fields["durationMs"] = *rt.durationMs
+	}
+	s.writeLog(rt.nodeRunID, out.node.ID, "info", nodeLabel(out.node)+" 已取消", fields)
 	return nil
 }
 

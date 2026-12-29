@@ -60,8 +60,9 @@ collect:
 		execution.EventRunStarted:   1,
 		execution.EventNodeStarted:  3,
 		execution.EventNodeFinished: 3,
-		execution.EventRunLog:       1,
-		execution.EventRunFinished:  1,
+		// 运行开始 + 3 节点 × (开始执行 + 执行完成) + 执行器日志 + 运行结束
+		execution.EventRunLog:      9,
+		execution.EventRunFinished: 1,
 	}
 	for name, want := range wantCounts {
 		if counts[name] != want {
@@ -85,13 +86,24 @@ collect:
 
 	var logEnvelope execution.EventEnvelope
 	var logData map[string]any
+	logFound := false
 	for _, ev := range events {
-		if ev.Event == execution.EventRunLog {
-			logEnvelope = ev
-			if err := json.Unmarshal(ev.Data, &logData); err != nil {
-				t.Fatalf("decode run.log: %v", err)
-			}
+		if ev.Event != execution.EventRunLog {
+			continue
 		}
+		var candidate map[string]any
+		if err := json.Unmarshal(ev.Data, &candidate); err != nil {
+			t.Fatalf("decode run.log: %v", err)
+		}
+		if candidate["message"] == "llm called" {
+			logEnvelope = ev
+			logData = candidate
+			logFound = true
+			break
+		}
+	}
+	if !logFound {
+		t.Fatal("run.log events missing llm called entry")
 	}
 	if logData["message"] != "llm called" || logData["nodeId"] != "llm_1" || logData["level"] != "info" {
 		t.Errorf("run.log data = %v", logData)

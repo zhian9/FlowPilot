@@ -70,7 +70,7 @@ describe('getNodeOutputFields', () => {
     expect(getNodeOutputFields('agent', {})).toEqual(['text', 'iterations', 'toolCallCount'])
     expect(getNodeOutputFields('json_parse', {})).toEqual(['value'])
     expect(getNodeOutputFields('human_approval', {})).toEqual(['approved', 'comment'])
-    expect(getNodeOutputFields('code', {})).toEqual([])
+    expect(getNodeOutputFields('code', {})).toEqual(['value'])
   })
 })
 
@@ -133,7 +133,7 @@ describe('getVariableGroups', () => {
     const customNodes: VariableGraphNode[] = [
       { id: 'start_1', type: 'start', config: { inputs: [{ name: 'q' }] } },
       { id: 'end_1', type: 'end', config: {} },
-      { id: 'code_1', type: 'code', config: {} },
+      { id: 'code_1', type: 'custom_node', config: {} },
       { id: 'llm_1', type: 'llm', config: {} },
     ]
     const customEdges: VariableGraphEdge[] = [
@@ -197,6 +197,24 @@ describe('getVariableGroups', () => {
     expect(downs.find((group) => group.key === 'approval_1')?.options.map((o) => o.ref)).toEqual([
       'approval_1.approved',
       'approval_1.comment',
+    ])
+  })
+
+  it('code 节点输出 value 可作为下游变量引用', () => {
+    const codeNodes: VariableGraphNode[] = [
+      { id: 'start_1', type: 'start', config: { inputs: [{ name: 'query' }] } },
+      { id: 'code_1', type: 'code', config: {} },
+      { id: 'end_1', type: 'end', config: {} },
+    ]
+    const codeEdges: VariableGraphEdge[] = [
+      { source: 'start_1', target: 'code_1' },
+      { source: 'code_1', target: 'end_1' },
+    ]
+    const inputGroups = getVariableGroups('code_1', codeNodes, codeEdges)
+    expect(inputGroups.map((group) => group.key)).toEqual(['run', 'start_1'])
+    const downstream = getVariableGroups('end_1', codeNodes, codeEdges)
+    expect(downstream.find((group) => group.key === 'code_1')?.options.map((o) => o.ref)).toEqual([
+      'code_1.value',
     ])
   })
 })

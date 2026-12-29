@@ -11,7 +11,7 @@ import type { StartInputType } from '@/api/types'
 /** 当前定义 schema 版本（workflow-engine.md 第 2 节：固定为 1）。 */
 export const SCHEMA_VERSION = 1
 
-/** 支持的节点类型：第一版 6 种 + 第二版新增 agent（4.7）、json_parse（4.8）、human_approval（4.9）。 */
+/** 支持的节点类型：第一版 6 种 + 第二版新增 agent（4.7）、json_parse（4.8）、human_approval（4.9）、code（4.10）。 */
 export const NODE_TYPES = [
   'start',
   'end',
@@ -22,11 +22,12 @@ export const NODE_TYPES = [
   'agent',
   'json_parse',
   'human_approval',
+  'code',
 ] as const
 export type NodeType = (typeof NODE_TYPES)[number]
 
 /** 后续扩展保留类型名：校验器以 UNKNOWN_NODE_TYPE 拒绝，编辑器不得创建。 */
-export const RESERVED_NODE_TYPES = ['code'] as const
+export const RESERVED_NODE_TYPES = [] as const
 export type ReservedNodeType = (typeof RESERVED_NODE_TYPES)[number]
 
 // ---------------------------------------------------------------------------
@@ -274,6 +275,14 @@ export interface HumanApprovalConfig {
   description?: string
 }
 
+/** code — 受限 JavaScript 代码节点（4.10，第二版） */
+export interface CodeConfig {
+  /** 模板字符串，≤ 2000 字符；求值结果作为脚本全局 input（非 JSON 值先按模板规则转换） */
+  input: string
+  /** JavaScript 函数体源码（ES5.1，非模板），≤ 4000 字符，顶层 return 返回 JSON 可序列化值 */
+  code: string
+}
+
 // ---------------------------------------------------------------------------
 // 节点（按 type 判别联合）
 // ---------------------------------------------------------------------------
@@ -327,6 +336,11 @@ export interface HumanApprovalNode extends NodeBase {
   config: HumanApprovalConfig
 }
 
+export interface CodeNode extends NodeBase {
+  type: 'code'
+  config: CodeConfig
+}
+
 export type WorkflowNode =
   | StartNode
   | EndNode
@@ -337,6 +351,7 @@ export type WorkflowNode =
   | AgentNode
   | JsonParseNode
   | HumanApprovalNode
+  | CodeNode
 
 // ---------------------------------------------------------------------------
 // 边与顶层结构（第 2、5 节）
@@ -377,6 +392,7 @@ export const NODE_OUTPUT_FIELDS: Record<NodeType, readonly string[]> = {
   agent: ['text', 'iterations', 'toolCallCount'],
   json_parse: ['value'],
   human_approval: ['approved', 'comment'],
+  code: ['value'],
 }
 
 /** 模板保留根 run 的可用字段（6.1）。 */
@@ -397,6 +413,7 @@ export const RUNTIME_ERROR_CODES = [
   'JSON_PARSE_FAILED',
   'JSON_PATH_NOT_FOUND',
   'APPROVAL_REJECTED',
+  'CODE_EXECUTION_FAILED',
   'HTTP_REQUEST_FAILED',
   'SSRF_BLOCKED',
   'KNOWLEDGE_BASE_NOT_FOUND',

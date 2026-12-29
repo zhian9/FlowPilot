@@ -1,6 +1,7 @@
 import type { VariableGroup, WorkflowGraphNode } from '../../definition'
 
 import { AgentConfigForm } from './AgentConfigForm'
+import { CodeConfigForm } from './CodeConfigForm'
 import { ConditionConfigForm } from './ConditionConfigForm'
 import { EndConfigForm } from './EndConfigForm'
 import { HttpConfigForm } from './HttpConfigForm'
@@ -38,6 +39,8 @@ export function NodeTypeForm({ node, variables }: NodeTypeFormProps) {
       return <JsonParseConfigForm key={key} nodeId={node.id} config={config} variables={variables} />
     case 'human_approval':
       return <HumanApprovalConfigForm key={key} nodeId={node.id} config={config} variables={variables} />
+    case 'code':
+      return <CodeConfigForm key={key} nodeId={node.id} config={config} variables={variables} />
     case 'unknown':
       return (
         <p className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">

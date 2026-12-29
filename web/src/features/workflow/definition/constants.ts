@@ -127,6 +127,16 @@ export const NODE_TYPE_META: Record<NodeType, NodeTypeMeta> = {
     sourceHandles: [HANDLE.OUT],
     description: '等待运行触发者审批（通过 / 拒绝）后继续',
   },
+  code: {
+    type: 'code',
+    label: '代码执行',
+    defaultName: '代码执行',
+    defaultTimeoutMs: 5000,
+    supportsRetry: false,
+    targetHandle: HANDLE.IN,
+    sourceHandles: [HANDLE.OUT],
+    description: '在受限沙箱中执行 ES5.1 JavaScript 变换 JSON 数据',
+  },
 }
 
 /** 支持重试配置的节点类型。 */
@@ -196,6 +206,7 @@ export const DEFINITION_LIMITS = {
   MAX_JSON_PARSE_PATH_LENGTH: 200,
   MAX_APPROVAL_TITLE_LENGTH: 200,
   MAX_APPROVAL_DESCRIPTION_LENGTH: 2000,
+  MAX_CODE_SOURCE_LENGTH: 4000,
   DEFAULT_RETRY_MAX_ATTEMPTS: 1,
   DEFAULT_RETRY_BACKOFF_MS: 500,
   /** http 请求禁用请求头 */
@@ -309,6 +320,7 @@ export const RUNTIME_ERROR_LABELS: Record<string, string> = {
   JSON_PARSE_FAILED: 'JSON 解析失败',
   JSON_PATH_NOT_FOUND: 'JSON 路径不存在',
   APPROVAL_REJECTED: '人工审批被拒绝',
+  CODE_EXECUTION_FAILED: '代码执行失败',
   HTTP_REQUEST_FAILED: 'HTTP 请求失败',
   SSRF_BLOCKED: '目标地址被安全策略拒绝',
   KNOWLEDGE_BASE_NOT_FOUND: '知识库不存在',

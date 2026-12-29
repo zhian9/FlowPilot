@@ -135,6 +135,13 @@ function defaultJsonParseConfig(): Record<string, unknown> {
   }
 }
 
+function defaultCodeConfig(): Record<string, unknown> {
+  return {
+    input: '',
+    code: '',
+  }
+}
+
 function defaultHumanApprovalConfig(): Record<string, unknown> {
   return {
     title: '',
@@ -164,6 +171,7 @@ const DEFAULT_CONFIG_FACTORIES: Record<NodeType, () => Record<string, unknown>> 
   agent: defaultAgentConfig,
   json_parse: defaultJsonParseConfig,
   human_approval: defaultHumanApprovalConfig,
+  code: defaultCodeConfig,
 }
 
 /** 新建节点时按类型生成一份默认 config（每次返回新对象，可安全修改）。 */

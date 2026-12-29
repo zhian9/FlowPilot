@@ -8,7 +8,7 @@
  * - 输出字段按节点类型给出：start 为 config.inputs[].name；llm.text；condition.result；
  *   http.statusCode/headers/body/truncated；knowledge.chunks/context；
  *   agent.text/iterations/toolCallCount；json_parse.value；
- *   human_approval.approved/comment；end 无输出。
+ *   human_approval.approved/comment；code.value；end 无输出。
  */
 import { computeDominators, strictlyDominates } from './dominance'
 import { NODE_OUTPUT_FIELDS, RUN_TEMPLATE_FIELDS, type NodeType } from './types'
@@ -53,6 +53,7 @@ const KNOWN_NODE_TYPES: readonly string[] = [
   'agent',
   'json_parse',
   'human_approval',
+  'code',
 ]
 
 function toNodeType(type: string): NodeType | null {
@@ -128,6 +129,7 @@ const TYPE_DISPLAY: Record<NodeType | 'unknown', string> = {
   agent: 'Agent 工具调用',
   json_parse: 'JSON 解析',
   human_approval: '人工审批',
+  code: '代码执行',
   unknown: '未知类型',
 }
 

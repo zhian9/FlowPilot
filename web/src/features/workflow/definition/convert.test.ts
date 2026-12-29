@@ -318,14 +318,14 @@ describe('definitionToGraph / graphToDefinition', () => {
     expect(back).toEqual(raw)
   })
 
-  it('保留类型（如 human_approval / code）映射为 unknown 节点并在导出时还原原 type', () => {
+  it('未定义节点类型映射为 unknown 节点并在导出时还原原 type', () => {
     const raw = {
       schemaVersion: 1,
       nodes: [
         {
-          id: 'code_1',
-          type: 'code',
-          name: '代码节点',
+          id: 'custom_1',
+          type: 'custom_node',
+          name: '自定义节点',
           position: { x: 1, y: 2 },
           config: { goal: 'x' },
         },
@@ -337,7 +337,7 @@ describe('definitionToGraph / graphToDefinition', () => {
 
     expect(graph.nodes[0]?.type).toBe('unknown')
     expect(graph.nodes[0]?.data.kind).toBe('unknown')
-    expect(graph.nodes[0]?.data.originalType).toBe('code')
+    expect(graph.nodes[0]?.data.originalType).toBe('custom_node')
     expect(graph.nodes[0]?.data.config).toEqual({ goal: 'x' })
 
     const back = graphToDefinition(graph.nodes, graph.edges)

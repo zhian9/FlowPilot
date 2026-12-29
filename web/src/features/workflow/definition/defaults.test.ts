@@ -49,7 +49,7 @@ describe('createDefaultDefinition', () => {
 })
 
 describe('createDefaultNodeConfig', () => {
-  it('为 9 种节点类型返回可序列化的默认配置对象', () => {
+  it('为 10 种节点类型返回可序列化的默认配置对象', () => {
     for (const type of NODE_TYPES) {
       const config = createDefaultNodeConfig(type)
       expect(typeof config).toBe('object')
@@ -97,6 +97,21 @@ describe('createDefaultNodeConfig', () => {
     expect(createDefaultNodeConfig('human_approval')).toEqual({
       title: '',
       description: '',
+    })
+    expect(createDefaultNodeConfig('code')).toEqual({
+      input: '',
+      code: '',
+    })
+  })
+
+  it('code 节点元信息：默认名、默认超时 5000ms、不支持 retry', () => {
+    expect(NODE_TYPE_META.code).toMatchObject({
+      label: '代码执行',
+      defaultName: '代码执行',
+      defaultTimeoutMs: 5000,
+      supportsRetry: false,
+      targetHandle: 'in',
+      sourceHandles: ['out'],
     })
   })
 

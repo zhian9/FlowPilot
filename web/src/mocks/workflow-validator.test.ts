@@ -597,10 +597,114 @@ describe('mock workflow validator', () => {
     )
 
     const codeNode = validateWorkflowDefinition(
-      defWith({ id: 'approval_1', type: 'code', config: {} }),
+      defWith({ id: 'approval_1', type: 'custom_node', config: {} }),
       ctx,
     )
     expect(codeNode.some((e) => e.code === 'UNKNOWN_NODE_TYPE' && e.nodeId === 'approval_1')).toBe(
+      true,
+    )
+  })
+
+  it('code 节点：合法 input 模板与代码通过校验', () => {
+    const def = {
+      schemaVersion: 1,
+      nodes: [
+        {
+          id: 'start_1',
+          type: 'start',
+          config: { inputs: [{ name: 'query', type: 'string', required: true, description: '' }] },
+        },
+        {
+          id: 'code_1',
+          type: 'code',
+          name: '格式化结果',
+          config: {
+            input: '{{ start_1.query }}',
+            code: 'return { len: input.length };',
+          },
+        },
+        {
+          id: 'end_1',
+          type: 'end',
+          config: { outputs: [{ name: 'result', value: '{{ code_1.value }}' }] },
+        },
+      ],
+      edges: [
+        { id: 'e1', source: 'start_1', sourceHandle: 'out', target: 'code_1', targetHandle: 'in' },
+        { id: 'e2', source: 'code_1', sourceHandle: 'out', target: 'end_1', targetHandle: 'in' },
+      ],
+    }
+    expect(validateWorkflowDefinition(def, ctx)).toEqual([])
+  })
+
+  it('code 节点：空白/超长 code、超长 input、retry 与非祖先模板引用报错', () => {
+    const baseStart = {
+      id: 'start_1',
+      type: 'start',
+      config: { inputs: [{ name: 'query', type: 'string', required: true, description: '' }] },
+    }
+    const baseEnd = {
+      id: 'end_1',
+      type: 'end',
+      config: { outputs: [{ name: 'result', value: '' }] },
+    }
+    const defWith = (codeNode: Record<string, unknown>) => ({
+      schemaVersion: 1,
+      nodes: [baseStart, codeNode, baseEnd],
+      edges: [
+        { id: 'e1', source: 'start_1', sourceHandle: 'out', target: 'code_1', targetHandle: 'in' },
+        { id: 'e2', source: 'code_1', sourceHandle: 'out', target: 'end_1', targetHandle: 'in' },
+      ],
+    })
+
+    const blankCode = validateWorkflowDefinition(
+      defWith({ id: 'code_1', type: 'code', config: { input: '{{ start_1.query }}', code: '   ' } }),
+      ctx,
+    )
+    expect(blankCode.some((e) => e.code === 'INVALID_CONFIG' && e.path === 'nodes[1].config.code')).toBe(
+      true,
+    )
+
+    const tooLong = validateWorkflowDefinition(
+      defWith({
+        id: 'code_1',
+        type: 'code',
+        config: { input: 'x'.repeat(2001), code: 'x'.repeat(4001) },
+      }),
+      ctx,
+    )
+    const paths = tooLong.map((e) => e.path)
+    expect(paths).toContain('nodes[1].config.input')
+    expect(paths).toContain('nodes[1].config.code')
+
+    const retry = validateWorkflowDefinition(
+      defWith({
+        id: 'code_1',
+        type: 'code',
+        retry: { maxAttempts: 2, backoffMs: 500 },
+        config: { input: '{{ start_1.query }}', code: 'return 1;' },
+      }),
+      ctx,
+    )
+    expect(retry.some((e) => e.code === 'INVALID_CONFIG' && e.path === 'nodes[1].retry')).toBe(true)
+
+    const nonAncestor = validateWorkflowDefinition(
+      defWith({
+        id: 'code_1',
+        type: 'code',
+        config: { input: '{{ end_1.result }}', code: 'return 1;' },
+      }),
+      ctx,
+    )
+    expect(nonAncestor.some((e) => e.code === 'NON_ANCESTOR_REF' && e.nodeId === 'code_1')).toBe(
+      true,
+    )
+
+    const customNode = validateWorkflowDefinition(
+      defWith({ id: 'code_1', type: 'custom_node', config: {} }),
+      ctx,
+    )
+    expect(customNode.some((e) => e.code === 'UNKNOWN_NODE_TYPE' && e.nodeId === 'code_1')).toBe(
       true,
     )
   })

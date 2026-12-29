@@ -200,6 +200,10 @@ function collectTemplateStrings(node: Record<string, unknown>): TemplateRef[] {
       push('.config.description', config.description)
       break
     }
+    case 'code': {
+      push('.config.input', config.input)
+      break
+    }
     case 'agent': {
       push('.config.systemPrompt', config.systemPrompt)
       push('.config.userPrompt', config.userPrompt)
@@ -676,6 +680,21 @@ export function validateWorkflowDefinition(
           } else if (config.description.length > DEFINITION_LIMITS.MAX_APPROVAL_DESCRIPTION_LENGTH) {
             push(makeError('INVALID_CONFIG', `human_approval.description 长度不能超过 ${DEFINITION_LIMITS.MAX_APPROVAL_DESCRIPTION_LENGTH} 个字符`, { nodeId: nodeIdForError, path: `${path}.config.description` }))
           }
+        }
+        break
+      }
+      case 'code': {
+        if (typeof config.input !== 'string') {
+          push(makeError('INVALID_CONFIG', 'code 节点缺少 input', { nodeId: nodeIdForError, path: `${path}.config.input` }))
+        } else if (config.input.length > DEFINITION_LIMITS.MAX_TEMPLATE_LENGTH) {
+          push(makeError('INVALID_CONFIG', `code.input 长度不能超过 ${DEFINITION_LIMITS.MAX_TEMPLATE_LENGTH} 个字符`, { nodeId: nodeIdForError, path: `${path}.config.input` }))
+        }
+        if (typeof config.code !== 'string') {
+          push(makeError('INVALID_CONFIG', 'code 节点缺少 code', { nodeId: nodeIdForError, path: `${path}.config.code` }))
+        } else if (config.code.trim() === '') {
+          push(makeError('INVALID_CONFIG', 'code 节点 code 不能为空', { nodeId: nodeIdForError, path: `${path}.config.code` }))
+        } else if (config.code.length > DEFINITION_LIMITS.MAX_CODE_SOURCE_LENGTH) {
+          push(makeError('INVALID_CONFIG', `code.code 长度不能超过 ${DEFINITION_LIMITS.MAX_CODE_SOURCE_LENGTH} 个字符`, { nodeId: nodeIdForError, path: `${path}.config.code` }))
         }
         break
       }

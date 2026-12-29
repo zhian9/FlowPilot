@@ -350,6 +350,86 @@ function parseJsonPath(path: string): JsonPathToken[] | null {
   return tokens
 }
 
+const FORBIDDEN_CODE_IDENTIFIER =
+  /\b(eval|Function|fetch|XMLHttpRequest|WebSocket|importScripts|require|process|setTimeout|setInterval|setImmediate|clearTimeout|clearInterval|globalThis|window|self|document|global|module|exports|constructor|__proto__|Reflect|Proxy|Worker|SharedWorker|import|navigator|location|localStorage|sessionStorage|indexedDB|console|postMessage|Atomics|SharedArrayBuffer)\b/
+
+function describeSimError(error: unknown): string {
+  if (error instanceof Error) return error.message || error.name
+  return String(error)
+}
+
+function cloneJsonValue(value: unknown): unknown {
+  if (value === undefined) return null
+  try {
+    const serialized = JSON.stringify(value)
+    return serialized === undefined ? null : JSON.parse(serialized)
+  } catch {
+    return stringifyValue(value)
+  }
+}
+
+function executeCodeSandbox(
+  evaluatedInput: unknown,
+  code: string,
+): { ok: true; input: unknown; output: { value: unknown } } | { ok: false; input: unknown; errorCode: string; errorMessage: string } {
+  const inputValue = cloneJsonValue(evaluatedInput)
+  const input = { input: inputValue, code }
+  const forbidden = FORBIDDEN_CODE_IDENTIFIER.exec(code)
+  if (forbidden) {
+    return {
+      ok: false,
+      input,
+      errorCode: 'CODE_EXECUTION_FAILED',
+      errorMessage: `脚本包含受限标识符：${forbidden[1] ?? ''}`,
+    }
+  }
+  let fn: (...args: unknown[]) => unknown
+  try {
+    fn = new Function('input', `"use strict";\n${code}`) as (...args: unknown[]) => unknown
+  } catch (error) {
+    return {
+      ok: false,
+      input,
+      errorCode: 'CODE_EXECUTION_FAILED',
+      errorMessage: `脚本语法错误：${describeSimError(error)}`,
+    }
+  }
+  const scriptInput = cloneJsonValue(inputValue)
+  let raw: unknown
+  try {
+    raw = fn.call(undefined, scriptInput)
+  } catch (error) {
+    return {
+      ok: false,
+      input,
+      errorCode: 'CODE_EXECUTION_FAILED',
+      errorMessage: `脚本执行失败：${describeSimError(error)}`,
+    }
+  }
+  if (raw === undefined) {
+    return { ok: true, input, output: { value: null } }
+  }
+  try {
+    const serialized = JSON.stringify(raw)
+    if (serialized === undefined) {
+      return {
+        ok: false,
+        input,
+        errorCode: 'CODE_EXECUTION_FAILED',
+        errorMessage: '返回值不可 JSON 序列化',
+      }
+    }
+    return { ok: true, input, output: { value: JSON.parse(serialized) } }
+  } catch (error) {
+    return {
+      ok: false,
+      input,
+      errorCode: 'CODE_EXECUTION_FAILED',
+      errorMessage: `返回值不可 JSON 序列化：${describeSimError(error)}`,
+    }
+  }
+}
+
 function executeSimNode(
   node: SimNode,
   context: {
@@ -603,6 +683,21 @@ function executeSimNode(
         }
       }
       return { ok: true, input, output: { value: current } }
+    }
+    case 'code': {
+      const evaluated = evalTemplate(typeof config.input === 'string' ? config.input : '', scope)
+      const code = typeof config.code === 'string' ? config.code : ''
+      const outcome = executeCodeSandbox(evaluated, code)
+      if (!outcome.ok) {
+        return {
+          ok: false,
+          input: outcome.input,
+          output: null,
+          errorCode: outcome.errorCode,
+          errorMessage: outcome.errorMessage,
+        }
+      }
+      return { ok: true, input: outcome.input, output: outcome.output }
     }
     default:
       return { ok: true, input: null, output: {} }

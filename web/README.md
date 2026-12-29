@@ -265,6 +265,20 @@ pnpm test:e2e                           # 自动启动 Vite（127.0.0.1:5173，V
   - `guards.spec.ts`：未登录访问 `/workflows` 重定向到 `/login`；新用户访问他人运行详情/编辑器返回 40401 错误页、运行记录为空。
 - 辅助方法在 `e2e/helpers.ts`（登录/注册/退出、Mock API 调用、节点 ID 枚举、拖拽连线等）；连线拖拽会先朝目标方向移动再落点，避免触发 React Flow 的 `autoPanOnConnect` 导致坐标偏移。
 
+### 真实后端回归（VITE_USE_MOCK=false）
+
+后端已运行在 `http://localhost:8080`（`/readyz` 四项 ok）时，可运行真实接口回归（真实 SSE、真实校验器、真实 Qdrant/文档流水线）：
+
+```bash
+cd web
+E2E_REAL=1 PLAYWRIGHT_CHANNEL=chrome pnpm test:e2e
+```
+
+- 设置 `E2E_REAL=1` 后 Playwright 仅运行 `e2e/real-backend.spec.ts`（其余 Mock 用例不参与），`webServer` 以 `VITE_USE_MOCK=false` 启动 dev server（不复用已有 server，避免误连到 Mock 模式的 dev server），Vite 代理 `/api` → `http://localhost:8080`。未设置 `E2E_REAL=1` 时该 spec 自动 skip，默认 `pnpm test:e2e` 行为不变。
+- 不依赖真实 LLM / Embedding API Key：模型连通性测试预期返回 `ok=false` 并展示可读错误；知识库文档处理预期最终 `failed` 并带 `errorMessage`；检索测试预期 `50301` 错误文案。
+- 覆盖：注册→自动登录→刷新保持→退出→错误密码 40101→重新登录；模型配置创建（chat/embedding）、掩码与无明文、连通性测试失败文案、编辑留空不改 Key、删除；工作流校验、保存（revision 递增）、调试运行（验证真实 SSE 响应 `200 text/event-stream` 且带 `Authorization`，节点状态/输出更新）、运行记录列表/详情、发布 v1、版本历史、已发布页运行；跨用户权限（他人编辑器/运行 40401、已发布可运行且只看到自己的运行）；下线后已发布页不可见；知识库创建、上传 .md 处理失败与错误信息、重新处理按钮、检索 50301 文案、删除文档与知识库。
+- 每次运行创建唯一用户（`rb_a_*` / `rb_b_*`）与唯一命名资源，结束时删除工作流、知识库与 embedding 模型。
+
 ## 契约一致性自查（对应 docs/api/openapi.yaml、docs/workflow-engine.md）
 
 - `src/api/types.ts` 已逐项核对：所有组件 Schema 的字段名、类型、枚举值、可空性、必填/可选性与 `openapi.yaml` 一致；`WorkflowInvalidData` / 校验错误、SSE 事件 data（README 第 5 节）与通知接口字段一致；错误码常量与 README 2.1 一致。

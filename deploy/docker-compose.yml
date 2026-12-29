@@ -93,6 +93,91 @@ services:
     networks:
       - flowpilot-net
 
+  # ---- 应用服务（仅 --profile app 时启动：make up-app）----------------------
+  # 先 cp deploy/.env.example deploy/.env 并确认 JWT_SECRET / MODEL_CONFIG_ENC_KEY 等已填写。
+  backend:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    image: flowpilot-backend:local
+    container_name: flowpilot-backend
+    restart: unless-stopped
+    profiles: ["app"]
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    environment:
+      APP_ENV: production
+      HTTP_ADDR: ":8080"
+      MYSQL_DSN: ${MYSQL_DSN:-flowpilot:flowpilot_dev@tcp(mysql:3306)/flowpilot?parseTime=true&loc=UTC&charset=utf8mb4}
+      REDIS_ADDR: redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      QDRANT_URL: http://qdrant:6333
+      QDRANT_API_KEY: ${QDRANT_API_KEY:-}
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-flowpilot}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?请在 deploy/.env 中设置 MINIO_ROOT_PASSWORD}
+      MINIO_BUCKET: ${MINIO_BUCKET:-flowpilot-kb}
+      MINIO_USE_SSL: "false"
+      JWT_SECRET: ${JWT_SECRET:?请在 deploy/.env 中设置 JWT_SECRET}
+      MODEL_CONFIG_ENC_KEY: ${MODEL_CONFIG_ENC_KEY:?请在 deploy/.env 中设置 MODEL_CONFIG_ENC_KEY}
+      ACCESS_TOKEN_TTL: ${ACCESS_TOKEN_TTL:-30m}
+      REFRESH_TOKEN_TTL: ${REFRESH_TOKEN_TTL:-336h}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:8088}
+      ENGINE_WORKERS: ${ENGINE_WORKERS:-4}
+      ENGINE_RUN_PARALLELISM: ${ENGINE_RUN_PARALLELISM:-4}
+      ENGINE_RUN_TIMEOUT_MS: ${ENGINE_RUN_TIMEOUT_MS:-600000}
+      DOC_WORKERS: ${DOC_WORKERS:-2}
+      HTTP_NODE_ALLOW_PRIVATE: ${HTTP_NODE_ALLOW_PRIVATE:-false}
+      RATE_LIMIT_LOGIN_MAX_ATTEMPTS: ${RATE_LIMIT_LOGIN_MAX_ATTEMPTS:-5}
+      RATE_LIMIT_LOGIN_WINDOW: ${RATE_LIMIT_LOGIN_WINDOW:-5m}
+      RATE_LIMIT_MAX_CONCURRENT_RUNS: ${RATE_LIMIT_MAX_CONCURRENT_RUNS:-2}
+      RATE_LIMIT_DAILY_RUNS: ${RATE_LIMIT_DAILY_RUNS:-200}
+    # 镜像 ENTRYPOINT 为 /app/server；此处覆盖入口为 sh，先执行迁移（幂等）再启动服务
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["/app/migrate up && exec /app/server"]
+    ports:
+      - "${BACKEND_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - flowpilot-net
+
+  web:
+    build:
+      context: ../web
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: ""
+        VITE_USE_MOCK: "false"
+    image: flowpilot-web:local
+    container_name: flowpilot-web
+    restart: unless-stopped
+    profiles: ["app"]
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${WEB_PORT:-8088}:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - flowpilot-net
+
 volumes:
   mysql_data:
   redis_data:

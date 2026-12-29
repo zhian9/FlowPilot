@@ -89,6 +89,19 @@ FlowPilot/
    cd web && pnpm install && pnpm dev
    ```
 
+### 容器化一键部署（可选）
+
+```bash
+cp deploy/.env.example deploy/.env   # 演示占位密钥，生产请重新生成 JWT_SECRET / MODEL_CONFIG_ENC_KEY
+make up-app                          # 构建并启动 backend + web 容器（连同中间件，compose profile: app）
+# Web UI:  http://localhost:8088   （Nginx 同源反代 /api → backend:8080，SSE 已关闭缓冲）
+# 后端直连: http://localhost:8080
+make down-app                        # 停止应用容器
+```
+
+- `backend` 容器启动时先执行 `/app/migrate up`（幂等）再启动服务；`web` 镜像为 Nginx 托管的静态站点（`VITE_USE_MOCK=false`）。
+- 说明：当前离线开发机尚未安装 Docker Desktop，上述容器镜像与 compose 服务尚未实际构建验证；文件已按 P7 准备好，Docker 就绪后按此验证。
+
 ## 开发阶段
 
 | 里程碑 | 时间 | 内容 |

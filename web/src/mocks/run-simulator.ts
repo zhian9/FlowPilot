@@ -19,7 +19,14 @@ import type {
   WorkflowDefinitionJson,
 } from '@/api/types'
 
-import type { MockDb, MockNodeRunRecord, MockRunLogRecord, MockRunRecord, MockRunStep } from './db'
+import type {
+  MockDb,
+  MockNodeRunRecord,
+  MockRunLogRecord,
+  MockRunRecord,
+  MockRunStep,
+  MockRunStepLog,
+} from './db'
 import type { MockRunEvent } from './runEvents'
 import { publishRunEvents } from './runEvents'
 
@@ -198,6 +205,7 @@ interface NodeOutcome {
   output: unknown
   errorCode?: string
   errorMessage?: string
+  logs?: MockRunStepLog[]
 }
 
 function evalKeyValues(raw: unknown, scope: Record<string, unknown>): { key: string; value: string | null }[] {
@@ -209,6 +217,98 @@ function evalKeyValues(raw: unknown, scope: Record<string, unknown>): { key: str
     result.push({ key: item.key, value: evaluated === null || evaluated === undefined ? null : stringifyValue(evaluated) })
   }
   return result
+}
+
+function evalJsonTemplates(value: unknown, scope: Record<string, unknown>): unknown {
+  if (typeof value === 'string') return evalTemplate(value, scope)
+  if (Array.isArray(value)) return value.map((item) => evalJsonTemplates(item, scope))
+  if (isRecord(value)) {
+    const out: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value)) {
+      out[key] = evalJsonTemplates(item, scope)
+    }
+    return out
+  }
+  return value
+}
+
+function evaluateAgentTool(
+  tool: Record<string, unknown>,
+  scope: Record<string, unknown>,
+): Record<string, unknown> {
+  const type = tool.type === 'http' ? 'http' : 'knowledge'
+  const name = typeof tool.name === 'string' ? tool.name : ''
+  const description = typeof tool.description === 'string' ? tool.description : ''
+  if (type === 'knowledge') {
+    return {
+      type,
+      name,
+      description,
+      knowledgeBaseId: typeof tool.knowledgeBaseId === 'number' ? tool.knowledgeBaseId : 0,
+      topK: typeof tool.topK === 'number' ? tool.topK : 4,
+      scoreThreshold: typeof tool.scoreThreshold === 'number' ? tool.scoreThreshold : 0,
+    }
+  }
+  const bodyType = typeof tool.bodyType === 'string' ? tool.bodyType : 'none'
+  let body: unknown = null
+  if (bodyType === 'json') {
+    body = evalJsonTemplates(tool.body ?? null, scope)
+  } else if (bodyType === 'form') {
+    body = evalKeyValues(tool.body, scope).map((item) => ({ key: item.key, value: item.value ?? '' }))
+  } else if (bodyType === 'text') {
+    body = stringifyValue(evalTemplate(tool.body ?? '', scope))
+  }
+  return {
+    type,
+    name,
+    description,
+    method: typeof tool.method === 'string' ? tool.method : 'GET',
+    url: stringifyValue(evalTemplate(typeof tool.url === 'string' ? tool.url : '', scope)),
+    headers: evalKeyValues(tool.headers, scope).map((item) => ({
+      key: item.key,
+      value: item.value ?? '',
+    })),
+    query: evalKeyValues(tool.query, scope).filter((item) => item.value !== null),
+    bodyType,
+    body,
+    failOnHttpError: tool.failOnHttpError !== false,
+  }
+}
+
+function executeAgentTool(tool: Record<string, unknown>): {
+  ok: boolean
+  result: string
+  errorCode?: string
+} {
+  if (tool.type === 'http') {
+    const url = typeof tool.url === 'string' ? tool.url : ''
+    if (url.toLowerCase().includes('mock-fail')) {
+      return {
+        ok: false,
+        errorCode: 'HTTP_REQUEST_FAILED',
+        result: JSON.stringify({
+          error: { code: 'HTTP_REQUEST_FAILED', message: 'Mock HTTP 请求失败（URL 包含 mock-fail）' },
+        }),
+      }
+    }
+    return {
+      ok: true,
+      result: JSON.stringify({
+        statusCode: 200,
+        headers: { 'content-type': 'application/json' },
+        body: { ok: true, message: 'Mock HTTP 响应', url },
+        truncated: false,
+      }),
+    }
+  }
+  return {
+    ok: true,
+    result: JSON.stringify({ chunks: [], context: '' }),
+  }
+}
+
+function previewText(text: string, max = 120): string {
+  return text.length > max ? `${text.slice(0, max)}…` : text
 }
 
 function executeSimNode(
@@ -303,6 +403,102 @@ function executeSimNode(
       }
       return { ok: true, input, output: { chunks: [], context: '' } }
     }
+    case 'agent': {
+      const modelConfigId = typeof config.modelConfigId === 'number' ? config.modelConfigId : 0
+      const systemPrompt = stringifyValue(evalTemplate(config.systemPrompt ?? '', scope))
+      const userPrompt = stringifyValue(evalTemplate(config.userPrompt ?? '', scope))
+      const rawMaxIterations =
+        typeof config.maxIterations === 'number' && Number.isFinite(config.maxIterations)
+          ? Math.trunc(config.maxIterations)
+          : 5
+      const maxIterations = Math.max(1, rawMaxIterations)
+      const rawTools = Array.isArray(config.tools)
+        ? config.tools.filter((item): item is Record<string, unknown> => isRecord(item))
+        : []
+      const tools = rawTools.map((tool) => evaluateAgentTool(tool, scope))
+      const input = {
+        modelConfigId,
+        systemPrompt,
+        userPrompt,
+        temperature: typeof config.temperature === 'number' ? config.temperature : 0.7,
+        maxTokens: typeof config.maxTokens === 'number' ? config.maxTokens : 1024,
+        maxIterations,
+        tools,
+      }
+      if (!context.chatModelIds.has(modelConfigId)) {
+        return {
+          ok: false,
+          input,
+          output: null,
+          errorCode: 'MODEL_CONFIG_NOT_FOUND',
+          errorMessage: `模型配置不存在或不可用：${modelConfigId}`,
+        }
+      }
+      const preview = previewText(userPrompt)
+      const promptTokens = Math.max(1, Math.ceil((systemPrompt.length + userPrompt.length) / 4))
+      const roundLog = (iteration: number, toolCallCount: number): MockRunStepLog => ({
+        level: 'info',
+        message: `Agent 第 ${iteration} 轮模型调用完成`,
+        fields: { iteration, promptTokens, completionTokens: 32, toolCallCount },
+      })
+      if (tools.length === 0) {
+        return {
+          ok: true,
+          input,
+          output: { text: `[Mock Agent 输出] ${preview}`, iterations: 1, toolCallCount: 0 },
+          logs: [roundLog(1, 0)],
+        }
+      }
+      if (maxIterations <= 1) {
+        return {
+          ok: false,
+          input,
+          output: null,
+          errorCode: 'AGENT_MAX_ITERATIONS',
+          errorMessage: `已达到最大迭代轮数 ${maxIterations}，模型仍请求调用工具`,
+          logs: [roundLog(1, tools.length)],
+        }
+      }
+      const logs: MockRunStepLog[] = [roundLog(1, tools.length)]
+      let toolCallCount = 0
+      tools.forEach((tool, index) => {
+        toolCallCount += 1
+        const outcome = executeAgentTool(tool)
+        const toolName = typeof tool.name === 'string' ? tool.name : ''
+        const toolType = typeof tool.type === 'string' ? tool.type : 'knowledge'
+        const durationMs = 40 + (index % 5) * 15
+        if (outcome.ok) {
+          logs.push({
+            level: 'info',
+            message: 'Agent 工具调用完成',
+            fields: { iteration: 1, tool: toolName, toolType, durationMs },
+          })
+        } else {
+          logs.push({
+            level: 'warn',
+            message: 'Agent 工具调用失败',
+            fields: {
+              iteration: 1,
+              tool: toolName,
+              toolType,
+              durationMs,
+              errorCode: outcome.errorCode ?? 'TOOL_EXECUTION_FAILED',
+            },
+          })
+        }
+      })
+      logs.push(roundLog(2, 0))
+      return {
+        ok: true,
+        input,
+        output: {
+          text: `[Mock Agent 输出] ${preview}`,
+          iterations: 2,
+          toolCallCount,
+        },
+        logs,
+      }
+    }
     default:
       return { ok: true, input: null, output: {} }
   }
@@ -320,6 +516,7 @@ interface SimEvent {
   output?: unknown
   errorCode?: string | null
   errorMessage?: string | null
+  logs?: MockRunStepLog[]
 }
 
 export interface BuildRunPlanArgs {
@@ -448,6 +645,7 @@ export function buildRunPlan(args: BuildRunPlanArgs): BuildRunPlanResult {
           ok: true,
           input: outcome.input,
           output: outcome.output,
+          logs: outcome.logs,
         })
       } else {
         statusMap.set(node.id, 'failed')
@@ -459,6 +657,7 @@ export function buildRunPlan(args: BuildRunPlanArgs): BuildRunPlanResult {
           output: null,
           errorCode: outcome.errorCode ?? 'NODE_EXECUTION_FAILED',
           errorMessage: outcome.errorMessage ?? '节点执行失败',
+          logs: outcome.logs,
         })
         failure = {
           nodeId: node.id,
@@ -495,6 +694,7 @@ export function buildRunPlan(args: BuildRunPlanArgs): BuildRunPlanResult {
       errorCode: event.errorCode ?? null,
       errorMessage: event.errorMessage ?? null,
       durationMs,
+      logs: event.logs,
     })
   })
 
@@ -652,6 +852,23 @@ function applyStep(
       nodeRun.errorMessage = step.errorMessage ?? null
       nodeRun.durationMs = step.durationMs ?? 0
       nodeRun.finishedAt = atIso
+      if (step.logs && step.logs.length > 0) {
+        for (const log of step.logs) {
+          pushLog(
+            db,
+            run,
+            {
+              nodeRunId: nodeRun.id,
+              nodeId: nodeRun.nodeId,
+              level: log.level,
+              message: log.message,
+              fields: log.fields,
+              createdAt: atIso,
+            },
+            events,
+          )
+        }
+      }
       events.push(
         nextRunEvent(run, 'node.finished', {
           runId: run.id,

@@ -10,6 +10,7 @@ import {
   type NodeRun,
 } from '@/api'
 import { Button } from '@/components/ui/button'
+import { AgentOutputSummary } from '@/features/execution/AgentOutputSummary'
 import { JsonView } from '@/features/execution/JsonView'
 import { RunLogList } from '@/features/execution/RunLogList'
 import { RunInputForm } from '@/features/execution/RunInputForm'
@@ -382,6 +383,14 @@ export function DebugPanel({ workflowId, ensureSaved, onShowValidation, onClose 
                     </div>
                     <div>
                       <p className="mb-1 text-[11px] font-medium text-muted-foreground">输出（output）</p>
+                      {selectedNodeRun.nodeType === 'agent' ? (
+                        <div className="mb-2">
+                          <AgentOutputSummary
+                            output={selectedNodeRun.output}
+                            testId="debug-agent-output-summary"
+                          />
+                        </div>
+                      ) : null}
                       <JsonView value={selectedNodeRun.output} testId="debug-node-output" />
                     </div>
                   </div>

@@ -67,7 +67,8 @@ describe('getNodeOutputFields', () => {
     expect(getNodeOutputFields('http', {})).toEqual(['statusCode', 'headers', 'body', 'truncated'])
     expect(getNodeOutputFields('knowledge', {})).toEqual(['chunks', 'context'])
     expect(getNodeOutputFields('end', {})).toEqual([])
-    expect(getNodeOutputFields('agent', {})).toEqual([])
+    expect(getNodeOutputFields('agent', {})).toEqual(['text', 'iterations', 'toolCallCount'])
+    expect(getNodeOutputFields('human_approval', {})).toEqual([])
   })
 })
 
@@ -130,15 +131,35 @@ describe('getVariableGroups', () => {
     const customNodes: VariableGraphNode[] = [
       { id: 'start_1', type: 'start', config: { inputs: [{ name: 'q' }] } },
       { id: 'end_1', type: 'end', config: {} },
-      { id: 'agent_1', type: 'agent', config: {} },
+      { id: 'approval_1', type: 'human_approval', config: {} },
       { id: 'llm_1', type: 'llm', config: {} },
     ]
     const customEdges: VariableGraphEdge[] = [
       { source: 'start_1', target: 'end_1' },
       { source: 'end_1', target: 'llm_1' },
-      { source: 'agent_1', target: 'llm_1' },
+      { source: 'approval_1', target: 'llm_1' },
     ]
     const groups = getVariableGroups('llm_1', customNodes, customEdges)
     expect(groups.map((group) => group.key)).toEqual(['run', 'start_1'])
+  })
+
+  it('agent 节点输出字段可作为下游变量引用，agent 自身可引用祖先变量', () => {
+    const agentNodes: VariableGraphNode[] = [
+      { id: 'start_1', type: 'start', config: { inputs: [{ name: 'question' }] } },
+      { id: 'agent_1', type: 'agent', config: {} },
+      { id: 'llm_1', type: 'llm', config: {} },
+    ]
+    const agentEdges: VariableGraphEdge[] = [
+      { source: 'start_1', target: 'agent_1' },
+      { source: 'agent_1', target: 'llm_1' },
+    ]
+    const agentGroups = getVariableGroups('agent_1', agentNodes, agentEdges)
+    expect(agentGroups.map((group) => group.key)).toEqual(['run', 'start_1'])
+    const downstream = getVariableGroups('llm_1', agentNodes, agentEdges)
+    expect(downstream.find((group) => group.key === 'agent_1')?.options.map((o) => o.ref)).toEqual([
+      'agent_1.text',
+      'agent_1.iterations',
+      'agent_1.toolCallCount',
+    ])
   })
 })

@@ -30,6 +30,7 @@ const MINIMAP_COLORS: Record<string, string> = {
   condition: '#f59e0b',
   http: '#0ea5e9',
   knowledge: '#14b8a6',
+  agent: '#d946ef',
   unknown: '#94a3b8',
 }
 

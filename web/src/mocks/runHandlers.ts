@@ -103,6 +103,11 @@ function handleCreateRun() {
             .filter((config) => config.userId === workflow.userId && config.kind === 'chat')
             .map((config) => config.id),
         ),
+        knowledgeBaseIds: new Set(
+          db.knowledgeBases
+            .filter((kb) => kb.userId === workflow.userId)
+            .map((kb) => kb.id),
+        ),
       }
       const errors = validateWorkflowDefinition(definition, ctx)
       if (errors.length > 0) {

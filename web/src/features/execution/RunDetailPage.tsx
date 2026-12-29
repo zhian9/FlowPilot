@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { formatDateTime, formatDuration } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
+import { AgentOutputSummary } from './AgentOutputSummary'
 import { JsonView } from './JsonView'
 import { RunLogList } from './RunLogList'
 import {
@@ -281,6 +282,14 @@ export function RunDetailPage() {
                     </div>
                     <div>
                       <p className="mb-1 text-xs font-medium text-muted-foreground">输出（output）</p>
+                      {selectedNodeRun.nodeType === 'agent' ? (
+                        <div className="mb-2">
+                          <AgentOutputSummary
+                            output={selectedNodeRun.output}
+                            testId="run-agent-output-summary"
+                          />
+                        </div>
+                      ) : null}
                       <JsonView value={selectedNodeRun.output} testId="run-node-output" />
                     </div>
                   </div>

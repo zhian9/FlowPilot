@@ -1,5 +1,6 @@
 import type { VariableGroup, WorkflowGraphNode } from '../../definition'
 
+import { AgentConfigForm } from './AgentConfigForm'
 import { ConditionConfigForm } from './ConditionConfigForm'
 import { EndConfigForm } from './EndConfigForm'
 import { HttpConfigForm } from './HttpConfigForm'
@@ -29,10 +30,12 @@ export function NodeTypeForm({ node, variables }: NodeTypeFormProps) {
       return <HttpConfigForm key={key} nodeId={node.id} config={config} variables={variables} />
     case 'knowledge':
       return <KnowledgeConfigForm key={key} nodeId={node.id} config={config} variables={variables} />
+    case 'agent':
+      return <AgentConfigForm key={key} nodeId={node.id} config={config} variables={variables} />
     case 'unknown':
       return (
         <p className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
-          该节点类型不在第一版支持范围内，无法在界面中配置；请移除或更换节点。
+          该节点类型暂不支持配置，无法在界面中编辑；请移除或更换节点。
         </p>
       )
   }

@@ -102,6 +102,9 @@ function buildValidationContext(db: MockDb, userId: number): MockValidationConte
     chatModelConfigIds: new Set(
       db.modelConfigs.filter((c) => c.userId === userId && c.kind === 'chat').map((c) => c.id),
     ),
+    knowledgeBaseIds: new Set(
+      db.knowledgeBases.filter((kb) => kb.userId === userId).map((kb) => kb.id),
+    ),
   }
 }
 

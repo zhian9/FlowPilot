@@ -26,7 +26,7 @@ export interface NodeTypeMeta {
   defaultName: string
   /** 缺省节点超时（毫秒） */
   defaultTimeoutMs: number
-  /** 是否允许 retry 字段（仅 llm / http / knowledge） */
+  /** 是否允许 retry 字段（仅 llm / http / knowledge / agent） */
   supportsRetry: boolean
   /** 入边 handle；start 无入边 */
   targetHandle: string | null
@@ -97,16 +97,28 @@ export const NODE_TYPE_META: Record<NodeType, NodeTypeMeta> = {
     sourceHandles: [HANDLE.OUT],
     description: '在指定知识库中语义检索 Top-K 片段',
   },
+  agent: {
+    type: 'agent',
+    label: 'Agent 工具调用',
+    defaultName: 'Agent 工具调用',
+    defaultTimeoutMs: 180000,
+    supportsRetry: true,
+    targetHandle: HANDLE.IN,
+    sourceHandles: [HANDLE.OUT],
+    description: '自主循环调用模型与工具（知识库 / HTTP）',
+  },
 }
 
 /** 支持重试配置的节点类型。 */
-export const RETRYABLE_NODE_TYPES: readonly NodeType[] = ['llm', 'http', 'knowledge']
+export const RETRYABLE_NODE_TYPES: readonly NodeType[] = ['llm', 'http', 'knowledge', 'agent']
 
 /** 节点 ID 规则与保留字（第 3 节）。 */
 export const NODE_ID_PATTERN = /^[a-zA-Z][a-zA-Z0-9_]{0,31}$/
 export const RESERVED_NODE_IDS = ['run', 'sys'] as const
 export const EDGE_ID_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/
 export const START_INPUT_NAME_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_]{0,31}$/
+/** agent 工具函数名（workflow-engine.md 4.7） */
+export const AGENT_TOOL_NAME_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_]{0,31}$/
 /** start inputs[].name 不能是 run（workflow-engine.md 第 8 节说明）。 */
 export const RESERVED_INPUT_NAMES = ['run'] as const
 
@@ -153,6 +165,11 @@ export const DEFINITION_LIMITS = {
   MIN_KNOWLEDGE_SCORE_THRESHOLD: 0,
   MAX_KNOWLEDGE_SCORE_THRESHOLD: 1,
   DEFAULT_KNOWLEDGE_SCORE_THRESHOLD: 0,
+  MAX_AGENT_TOOLS: 5,
+  MIN_AGENT_MAX_ITERATIONS: 1,
+  MAX_AGENT_MAX_ITERATIONS: 10,
+  DEFAULT_AGENT_MAX_ITERATIONS: 5,
+  MAX_AGENT_TOOL_DESCRIPTION_LENGTH: 200,
   DEFAULT_RETRY_MAX_ATTEMPTS: 1,
   DEFAULT_RETRY_BACKOFF_MS: 500,
   /** http 请求禁用请求头 */
@@ -262,6 +279,7 @@ export const RUNTIME_ERROR_LABELS: Record<string, string> = {
   NODE_EXECUTION_FAILED: '节点执行失败',
   MODEL_CONFIG_NOT_FOUND: '模型配置不存在',
   LLM_CALL_FAILED: '模型调用失败',
+  AGENT_MAX_ITERATIONS: 'Agent 达到最大迭代轮数',
   HTTP_REQUEST_FAILED: 'HTTP 请求失败',
   SSRF_BLOCKED: '目标地址被安全策略拒绝',
   KNOWLEDGE_BASE_NOT_FOUND: '知识库不存在',

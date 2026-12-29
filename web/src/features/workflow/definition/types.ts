@@ -11,12 +11,12 @@ import type { StartInputType } from '@/api/types'
 /** 当前定义 schema 版本（workflow-engine.md 第 2 节：固定为 1）。 */
 export const SCHEMA_VERSION = 1
 
-/** 第一版支持的 6 种节点类型。 */
-export const NODE_TYPES = ['start', 'end', 'llm', 'condition', 'http', 'knowledge'] as const
+/** 支持的节点类型：第一版 6 种 + 第二版新增 agent（workflow-engine.md 4.7）。 */
+export const NODE_TYPES = ['start', 'end', 'llm', 'condition', 'http', 'knowledge', 'agent'] as const
 export type NodeType = (typeof NODE_TYPES)[number]
 
-/** 第二版保留类型名：第一版校验器以 UNKNOWN_NODE_TYPE 拒绝，编辑器不得创建。 */
-export const RESERVED_NODE_TYPES = ['agent', 'human_approval', 'code'] as const
+/** 后续扩展保留类型名：校验器以 UNKNOWN_NODE_TYPE 拒绝，编辑器不得创建。 */
+export const RESERVED_NODE_TYPES = ['human_approval', 'code'] as const
 export type ReservedNodeType = (typeof RESERVED_NODE_TYPES)[number]
 
 // ---------------------------------------------------------------------------
@@ -28,7 +28,7 @@ export interface Position {
   y: number
 }
 
-/** 节点重试配置：仅 llm / http / knowledge 生效。 */
+/** 节点重试配置：仅 llm / http / knowledge / agent 生效。 */
 export interface RetryConfig {
   /** 1～3，默认 1 */
   maxAttempts: number
@@ -201,6 +201,53 @@ export interface KnowledgeConfig {
   scoreThreshold?: number
 }
 
+export const AGENT_TOOL_TYPES = ['knowledge', 'http'] as const
+export type AgentToolType = (typeof AGENT_TOOL_TYPES)[number]
+
+/** agent.tools[type=knowledge]（4.7） */
+export interface AgentKnowledgeTool {
+  type: 'knowledge'
+  /** ^[a-zA-Z_][a-zA-Z0-9_]{0,31}$，节点内唯一 */
+  name: string
+  /** 1～200 字符 */
+  description: string
+  /** 引用当前用户的 knowledge_bases.id */
+  knowledgeBaseId: number
+  /** 1～10，默认 4 */
+  topK?: number
+  /** 0～1，默认 0 */
+  scoreThreshold?: number
+}
+
+/** agent.tools[type=http]：复用 http 节点配置字段（4.5 / 4.7）。 */
+export interface AgentHttpTool extends HttpConfig {
+  type: 'http'
+  /** ^[a-zA-Z_][a-zA-Z0-9_]{0,31}$，节点内唯一 */
+  name: string
+  /** 1～200 字符 */
+  description: string
+}
+
+export type AgentTool = AgentKnowledgeTool | AgentHttpTool
+
+/** agent — Agent 自主工具调用节点（4.7，第二版） */
+export interface AgentConfig {
+  /** 引用当前用户的 model_configs.id，且 kind=chat */
+  modelConfigId: number
+  /** 模板，≤ 8000 字符 */
+  systemPrompt?: string
+  /** 模板，≤ 8000 字符 */
+  userPrompt: string
+  /** 0～2，默认 0.7 */
+  temperature?: number
+  /** 1～8192，默认 1024 */
+  maxTokens?: number
+  /** 1～10，默认 5 */
+  maxIterations?: number
+  /** 0～5 项，缺省 [] */
+  tools?: AgentTool[]
+}
+
 // ---------------------------------------------------------------------------
 // 节点（按 type 判别联合）
 // ---------------------------------------------------------------------------
@@ -238,7 +285,20 @@ export interface KnowledgeNode extends NodeBase {
   retry?: RetryConfig
 }
 
-export type WorkflowNode = StartNode | EndNode | LlmNode | ConditionNode | HttpNode | KnowledgeNode
+export interface AgentNode extends NodeBase {
+  type: 'agent'
+  config: AgentConfig
+  retry?: RetryConfig
+}
+
+export type WorkflowNode =
+  | StartNode
+  | EndNode
+  | LlmNode
+  | ConditionNode
+  | HttpNode
+  | KnowledgeNode
+  | AgentNode
 
 // ---------------------------------------------------------------------------
 // 边与顶层结构（第 2、5 节）
@@ -276,6 +336,7 @@ export const NODE_OUTPUT_FIELDS: Record<NodeType, readonly string[]> = {
   condition: ['result'],
   http: ['statusCode', 'headers', 'body', 'truncated'],
   knowledge: ['chunks', 'context'],
+  agent: ['text', 'iterations', 'toolCallCount'],
 }
 
 /** 模板保留根 run 的可用字段（6.1）。 */
@@ -292,6 +353,7 @@ export const RUNTIME_ERROR_CODES = [
   'NODE_EXECUTION_FAILED',
   'MODEL_CONFIG_NOT_FOUND',
   'LLM_CALL_FAILED',
+  'AGENT_MAX_ITERATIONS',
   'HTTP_REQUEST_FAILED',
   'SSRF_BLOCKED',
   'KNOWLEDGE_BASE_NOT_FOUND',

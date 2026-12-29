@@ -1,10 +1,11 @@
 /**
- * 6 种节点（+ unknown 兜底）的 React Flow 自定义节点组件。
+ * 7 种节点（含 agent，+ unknown 兜底）的 React Flow 自定义节点组件。
  * 节点只负责展示与 handle 呈现；选中/校验错误状态从编辑器 store 与 React Flow props 读取。
  */
 import { Handle, Position, type NodeProps, type NodeTypes } from '@xyflow/react'
 import {
   BookOpen,
+  Bot,
   CircleAlert,
   Flag,
   GitBranch,
@@ -63,6 +64,11 @@ export const NODE_VISUAL_META: Record<NodeType | 'unknown', NodeVisualMeta> = {
     iconClassName: 'bg-teal-500/15 text-teal-600',
     accentClassName: 'border-l-teal-500',
   },
+  agent: {
+    icon: Bot,
+    iconClassName: 'bg-fuchsia-500/15 text-fuchsia-600',
+    accentClassName: 'border-l-fuchsia-500',
+  },
   unknown: {
     icon: CircleAlert,
     iconClassName: 'bg-muted text-muted-foreground',
@@ -104,6 +110,11 @@ function summarizeNode(type: NodeType, config: Record<string, unknown>): string 
       const topK = typeof config.topK === 'number' ? config.topK : 4
       return typeof id === 'number' && id > 0 ? `知识库 #${id} · Top-${topK}` : '未选择知识库'
     }
+    case 'agent': {
+      const id = config.modelConfigId
+      const tools = Array.isArray(config.tools) ? config.tools.length : 0
+      return typeof id === 'number' && id > 0 ? `模型配置 #${id} · ${tools} 个工具` : '未选择模型配置'
+    }
   }
 }
 
@@ -131,7 +142,7 @@ function WorkflowNodeCard({ id, kind, name, config, originalType, selected }: Wo
   const displayName = name?.trim() || meta?.defaultName || originalType || '未知节点'
   const summary =
     kind === 'unknown'
-      ? '第一版不支持的节点类型，请移除或修正'
+      ? '当前不支持的节点类型，请移除或修正'
       : summarizeNode(kind, config)
   const supportsRetry = Boolean(meta?.supportsRetry)
 
@@ -261,6 +272,12 @@ function KnowledgeNode({ id, data, selected }: NodeProps<WorkflowGraphNode>) {
   )
 }
 
+function AgentNode({ id, data, selected }: NodeProps<WorkflowGraphNode>) {
+  return (
+    <WorkflowNodeCard id={id} kind="agent" name={data.name} config={data.config} selected={selected} />
+  )
+}
+
 function UnknownNode({ id, data, selected }: NodeProps<WorkflowGraphNode>) {
   return (
     <WorkflowNodeCard
@@ -282,5 +299,6 @@ export const nodeTypes = {
   condition: ConditionNode,
   http: HttpNode,
   knowledge: KnowledgeNode,
+  agent: AgentNode,
   unknown: UnknownNode,
 } as unknown as NodeTypes

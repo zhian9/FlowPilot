@@ -4,7 +4,7 @@ import { createDefaultDefinition } from '@/features/workflow/definition'
 
 import { validateDefinitionStructure, validateWorkflowDefinition } from './workflow-validator'
 
-const ctx = { chatModelConfigIds: new Set<number>([1]) }
+const ctx = { chatModelConfigIds: new Set<number>([1]), knowledgeBaseIds: new Set<number>([1]) }
 const codes = (errors: { code: string }[]) => errors.map((error) => error.code)
 
 describe('mock workflow validator', () => {
@@ -234,6 +234,160 @@ describe('mock workflow validator', () => {
     ]
     const errors = validateWorkflowDefinition(def, ctx)
     expect(errors.some((e) => e.code === 'MODEL_CONFIG_NOT_FOUND' && e.nodeId === 'llm_1')).toBe(true)
+  })
+
+  it('agent 节点：合法配置与工具引用校验通过', () => {
+    const def = {
+      schemaVersion: 1,
+      nodes: [
+        {
+          id: 'start_1',
+          type: 'start',
+          config: { inputs: [{ name: 'question', type: 'string', required: true, description: '' }] },
+        },
+        {
+          id: 'agent_1',
+          type: 'agent',
+          name: '订单助手',
+          config: {
+            modelConfigId: 1,
+            systemPrompt: '你是订单助手',
+            userPrompt: '问题：{{ start_1.question }}',
+            temperature: 0.3,
+            maxTokens: 1024,
+            maxIterations: 5,
+            tools: [
+              {
+                type: 'knowledge',
+                name: 'search_policy',
+                description: '检索售后政策知识库',
+                knowledgeBaseId: 1,
+                topK: 4,
+                scoreThreshold: 0,
+              },
+              {
+                type: 'http',
+                name: 'query_order',
+                description: '按订单号查询订单接口',
+                method: 'GET',
+                url: 'https://api.example.com/orders',
+                headers: [],
+                query: [{ key: 'orderId', value: '{{ start_1.question }}' }],
+                bodyType: 'none',
+                body: null,
+                failOnHttpError: true,
+              },
+            ],
+          },
+        },
+        {
+          id: 'end_1',
+          type: 'end',
+          config: { outputs: [{ name: 'answer', value: '{{ agent_1.text }}' }] },
+        },
+      ],
+      edges: [
+        { id: 'e1', source: 'start_1', sourceHandle: 'out', target: 'agent_1', targetHandle: 'in' },
+        { id: 'e2', source: 'agent_1', sourceHandle: 'out', target: 'end_1', targetHandle: 'in' },
+      ],
+    }
+    expect(validateWorkflowDefinition(def, ctx)).toEqual([])
+  })
+
+  it('agent 节点：配置/工具错误返回 INVALID_CONFIG，资源缺失返回对应错误码', () => {
+    const def = {
+      schemaVersion: 1,
+      nodes: [
+        {
+          id: 'start_1',
+          type: 'start',
+          config: { inputs: [{ name: 'question', type: 'string', required: true, description: '' }] },
+        },
+        {
+          id: 'agent_1',
+          type: 'agent',
+          config: {
+            modelConfigId: 999,
+            userPrompt: 123,
+            maxIterations: 11,
+            tools: [
+              {
+                type: 'knowledge',
+                name: 'dup',
+                description: '',
+                knowledgeBaseId: 999,
+              },
+              {
+                type: 'http',
+                name: 'dup',
+                description: 'x',
+                method: 'BAD',
+                url: 'ftp://example.com',
+              },
+            ],
+          },
+        },
+        {
+          id: 'end_1',
+          type: 'end',
+          config: { outputs: [{ name: 'answer', value: '' }] },
+        },
+      ],
+      edges: [
+        { id: 'e1', source: 'start_1', sourceHandle: 'out', target: 'agent_1', targetHandle: 'in' },
+        { id: 'e2', source: 'agent_1', sourceHandle: 'out', target: 'end_1', targetHandle: 'in' },
+      ],
+    }
+    const errors = validateWorkflowDefinition(def, ctx)
+    expect(errors.map((e) => e.code)).toEqual(
+      expect.arrayContaining(['MODEL_CONFIG_NOT_FOUND', 'INVALID_CONFIG', 'KNOWLEDGE_BASE_NOT_FOUND']),
+    )
+    const paths = errors.map((e) => e.path)
+    expect(paths).toContain('nodes[1].config.modelConfigId')
+    expect(paths).toContain('nodes[1].config.userPrompt')
+    expect(paths).toContain('nodes[1].config.maxIterations')
+    expect(paths).toContain('nodes[1].config.tools[0].knowledgeBaseId')
+    expect(paths).toContain('nodes[1].config.tools[1].url')
+    expect(errors.filter((e) => e.nodeId === 'agent_1').length).toBeGreaterThan(0)
+
+    // 工具超过 5 项
+    const tooMany = {
+      ...def,
+      nodes: [
+        def.nodes[0],
+        {
+          ...def.nodes[1],
+          config: {
+            modelConfigId: 1,
+            userPrompt: 'hi',
+            tools: Array.from({ length: 6 }, (_, i) => ({
+              type: 'knowledge',
+              name: `tool_${i}`,
+              description: 'd',
+              knowledgeBaseId: 1,
+            })),
+          },
+        },
+        def.nodes[2],
+      ],
+    }
+    expect(codes(validateWorkflowDefinition(tooMany, ctx))).toContain('INVALID_CONFIG')
+  })
+
+  it('agent 模板引用非祖先节点返回 NON_ANCESTOR_REF', () => {
+    const def = createDefaultDefinition()
+    def.nodes.splice(1, 0, {
+      id: 'agent_1',
+      type: 'agent',
+      name: 'Agent',
+      config: { modelConfigId: 1, userPrompt: '{{ end_1.result }}', tools: [] },
+    } as (typeof def.nodes)[number])
+    def.edges = [
+      { id: 'e1', source: 'start_1', sourceHandle: 'out', target: 'agent_1', targetHandle: 'in' },
+      { id: 'e2', source: 'agent_1', sourceHandle: 'out', target: 'end_1', targetHandle: 'in' },
+    ]
+    const errors = validateWorkflowDefinition(def, ctx)
+    expect(errors.some((e) => e.code === 'NON_ANCESTOR_REF' && e.nodeId === 'agent_1')).toBe(true)
   })
 
   it('结构校验拒绝非法结构', () => {

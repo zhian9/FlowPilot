@@ -49,7 +49,7 @@ describe('createDefaultDefinition', () => {
 })
 
 describe('createDefaultNodeConfig', () => {
-  it('为 6 种节点类型返回可序列化的默认配置对象', () => {
+  it('为 7 种节点类型返回可序列化的默认配置对象', () => {
     for (const type of NODE_TYPES) {
       const config = createDefaultNodeConfig(type)
       expect(typeof config).toBe('object')
@@ -80,6 +80,15 @@ describe('createDefaultNodeConfig', () => {
     expect(createDefaultNodeConfig('knowledge')).toMatchObject({
       topK: 4,
       scoreThreshold: 0,
+    })
+    expect(createDefaultNodeConfig('agent')).toEqual({
+      modelConfigId: 0,
+      systemPrompt: '',
+      userPrompt: '',
+      temperature: 0.7,
+      maxTokens: 1024,
+      maxIterations: 5,
+      tools: [],
     })
   })
 })

@@ -97,6 +97,12 @@ export interface MockNodeRunRecord {
 
 export type MockRunStepKind = 'run.started' | 'node.started' | 'node.finished' | 'node.skipped' | 'run.finished'
 
+export interface MockRunStepLog {
+  level: 'debug' | 'info' | 'warn' | 'error'
+  message: string
+  fields: Record<string, unknown> | null
+}
+
 export interface MockRunStep {
   /** 相对 planStartedAt 的毫秒偏移 */
   at: number
@@ -108,6 +114,8 @@ export interface MockRunStep {
   errorCode?: string | null
   errorMessage?: string | null
   durationMs?: number
+  /** 节点完成前需要写入运行日志的条目（如 agent 每轮模型调用与工具调用） */
+  logs?: MockRunStepLog[]
 }
 
 export interface MockRunRecord {

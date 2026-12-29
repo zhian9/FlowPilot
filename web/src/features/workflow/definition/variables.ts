@@ -6,7 +6,8 @@
  * - end 节点：只能引用**支配**（dominate）该 end 的祖先节点（从 start 到 end 的每条路径都必经该节点），
  *   例如条件分支各自的 end 可引用本分支内的节点；两分支汇入同一 end 时只能引用分支前的节点；
  * - 输出字段按节点类型给出：start 为 config.inputs[].name；llm.text；condition.result；
- *   http.statusCode/headers/body/truncated；knowledge.chunks/context；end 无输出。
+ *   http.statusCode/headers/body/truncated；knowledge.chunks/context；
+ *   agent.text/iterations/toolCallCount；end 无输出。
  */
 import { computeDominators, strictlyDominates } from './dominance'
 import { NODE_OUTPUT_FIELDS, RUN_TEMPLATE_FIELDS, type NodeType } from './types'
@@ -41,7 +42,15 @@ export interface VariableGroup {
   options: VariableOption[]
 }
 
-const KNOWN_NODE_TYPES: readonly string[] = ['start', 'end', 'llm', 'condition', 'http', 'knowledge']
+const KNOWN_NODE_TYPES: readonly string[] = [
+  'start',
+  'end',
+  'llm',
+  'condition',
+  'http',
+  'knowledge',
+  'agent',
+]
 
 function toNodeType(type: string): NodeType | null {
   return KNOWN_NODE_TYPES.includes(type) ? (type as NodeType) : null
@@ -113,6 +122,7 @@ const TYPE_DISPLAY: Record<NodeType | 'unknown', string> = {
   condition: '条件判断',
   http: 'HTTP 请求',
   knowledge: '知识库检索',
+  agent: 'Agent 工具调用',
   unknown: '未知类型',
 }
 

@@ -67,9 +67,11 @@ function validateQueryKey(key: string): string | null {
 function JsonBodyEditor({
   initialValue,
   onChange,
+  testId = 'http-body-json',
 }: {
   initialValue: unknown
   onChange: (value: unknown) => void
+  testId?: string
 }) {
   const [text, setText] = useState(() => {
     try {
@@ -102,7 +104,7 @@ function JsonBodyEditor({
         }}
         className="font-mono text-xs"
         placeholder='{"key": "{{ start_1.question }}"}'
-        data-testid="http-body-json"
+        data-testid={testId}
         aria-invalid={Boolean(error)}
       />
       {error ? (
@@ -114,13 +116,27 @@ function JsonBodyEditor({
   )
 }
 
-/** http 节点配置：method / url / headers / query / bodyType + body / failOnHttpError（workflow-engine.md 4.5）。 */
-export function HttpConfigForm({ nodeId, config, variables }: HttpConfigFormProps) {
-  const updateNode = useEditorStore((state) => state.updateNode)
+export interface HttpConfigFieldsProps {
+  config: Record<string, unknown>
+  patchConfig: (patch: Record<string, unknown>) => void
+  variables: VariableGroup[]
+  /** 控件 id 前缀（默认 http，与 http 节点原有测试选择器一致） */
+  idPrefix?: string
+  /** data-testid 前缀（默认 http） */
+  testIdPrefix?: string
+  /** JSON 请求体编辑器重置键（切换节点/工具时用） */
+  resetKey?: string
+}
 
-  const patchConfig = (patch: Record<string, unknown>) => {
-    updateNode(nodeId, { config: { ...config, ...patch } })
-  }
+/** http 表单字段（workflow-engine.md 4.5）；http 节点与 agent 的 http 工具共用。 */
+export function HttpConfigFields({
+  config,
+  patchConfig,
+  variables,
+  idPrefix = 'http',
+  testIdPrefix = 'http',
+  resetKey = 'http',
+}: HttpConfigFieldsProps) {
 
   const method = (typeof config.method === 'string' && (HTTP_METHODS as readonly string[]).includes(config.method)
     ? config.method
@@ -150,12 +166,12 @@ export function HttpConfigForm({ nodeId, config, variables }: HttpConfigFormProp
   }
 
   return (
-    <Section title="HTTP 请求配置">
+    <>
       <div className="grid grid-cols-[96px_1fr] gap-2">
-        <Field label="方法" htmlFor="http-method">
+        <Field label="方法" htmlFor={`${idPrefix}-method`}>
           <Select
-            id="http-method"
-            data-testid="http-method"
+            id={`${idPrefix}-method`}
+            data-testid={`${testIdPrefix}-method`}
             value={method}
             onChange={(event) => patchConfig({ method: event.target.value as HttpMethod })}
           >
@@ -168,13 +184,13 @@ export function HttpConfigForm({ nodeId, config, variables }: HttpConfigFormProp
         </Field>
         <Field
           label="URL（模板）"
-          htmlFor="http-url"
+          htmlFor={`${idPrefix}-url`}
           error={urlError}
           hint={urlError ? null : '必须以 http:// 或 https:// 开头，可插入变量'}
         >
           <TemplateField
-            id="http-url"
-            testId="http-url"
+            id={`${idPrefix}-url`}
+            testId={`${testIdPrefix}-url`}
             value={url}
             onChange={(value) => patchConfig({ url: value })}
             variables={variables}
@@ -195,7 +211,7 @@ export function HttpConfigForm({ nodeId, config, variables }: HttpConfigFormProp
           addLabel="添加 Header"
           keyPlaceholder="Authorization"
           valuePlaceholder="Bearer {{ start_1.token }}"
-          testIdPrefix="http-header"
+          testIdPrefix={`${testIdPrefix}-header`}
           validateKey={validateHeaderKey}
         />
       </Field>
@@ -209,15 +225,15 @@ export function HttpConfigForm({ nodeId, config, variables }: HttpConfigFormProp
           addLabel="添加 Query 参数"
           keyPlaceholder="detail"
           valuePlaceholder="true 或 {{ start_1.orderId }}"
-          testIdPrefix="http-query"
+          testIdPrefix={`${testIdPrefix}-query`}
           validateKey={validateQueryKey}
         />
       </Field>
 
-      <Field label="请求体类型" htmlFor="http-body-type">
+      <Field label="请求体类型" htmlFor={`${idPrefix}-body-type`}>
         <Select
-          id="http-body-type"
-          data-testid="http-body-type"
+          id={`${idPrefix}-body-type`}
+          data-testid={`${testIdPrefix}-body-type`}
           value={bodyType}
           onChange={(event) => handleBodyTypeChange(event.target.value as HttpBodyType)}
         >
@@ -234,16 +250,17 @@ export function HttpConfigForm({ nodeId, config, variables }: HttpConfigFormProp
       ) : bodyType === 'json' ? (
         <Field label="JSON 请求体">
           <JsonBodyEditor
-            key={`${nodeId}-json-body`}
+            key={`${resetKey}-json-body`}
             initialValue={config.body}
             onChange={(value) => patchConfig({ body: value })}
+            testId={`${testIdPrefix}-body-json`}
           />
         </Field>
       ) : bodyType === 'text' ? (
-        <Field label="文本请求体（模板）" htmlFor="http-body-text">
+        <Field label="文本请求体（模板）" htmlFor={`${idPrefix}-body-text`}>
           <TemplateField
-            id="http-body-text"
-            testId="http-body-text"
+            id={`${idPrefix}-body-text`}
+            testId={`${testIdPrefix}-body-text`}
             value={typeof config.body === 'string' ? config.body : ''}
             onChange={(value) => patchConfig({ body: value })}
             variables={variables}
@@ -262,7 +279,7 @@ export function HttpConfigForm({ nodeId, config, variables }: HttpConfigFormProp
             addLabel="添加表单项"
             keyPlaceholder="field"
             valuePlaceholder="{{ start_1.question }}"
-            testIdPrefix="http-form"
+            testIdPrefix={`${testIdPrefix}-form`}
           />
         </Field>
       )}
@@ -275,12 +292,32 @@ export function HttpConfigForm({ nodeId, config, variables }: HttpConfigFormProp
           </p>
         </div>
         <Switch
-          id="http-fail-on-error"
-          data-testid="http-fail-on-error"
+          id={`${idPrefix}-fail-on-error`}
+          data-testid={`${testIdPrefix}-fail-on-error`}
           checked={failOnHttpError}
           onCheckedChange={(checked) => patchConfig({ failOnHttpError: checked })}
         />
       </div>
+    </>
+  )
+}
+
+/** http 节点配置：method / url / headers / query / bodyType + body / failOnHttpError（workflow-engine.md 4.5）。 */
+export function HttpConfigForm({ nodeId, config, variables }: HttpConfigFormProps) {
+  const updateNode = useEditorStore((state) => state.updateNode)
+
+  const patchConfig = (patch: Record<string, unknown>) => {
+    updateNode(nodeId, { config: { ...config, ...patch } })
+  }
+
+  return (
+    <Section title="HTTP 请求配置">
+      <HttpConfigFields
+        config={config}
+        patchConfig={patchConfig}
+        variables={variables}
+        resetKey={nodeId}
+      />
     </Section>
   )
 }

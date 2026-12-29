@@ -9,6 +9,8 @@
 import { START_INPUT_TYPES } from '@/api/types'
 import type { ValidationError } from '@/api/types'
 import {
+  AGENT_TOOL_NAME_PATTERN,
+  AGENT_TOOL_TYPES,
   CONDITION_OPERATORS,
   DEFINITION_LIMITS,
   computeDominators,
@@ -27,6 +29,8 @@ import {
 export interface MockValidationContext {
   /** 当前用户拥有的 kind=chat 模型配置 ID */
   chatModelConfigIds: ReadonlySet<number>
+  /** 当前用户拥有的知识库 ID（agent 的 knowledge 工具校验归属） */
+  knowledgeBaseIds: ReadonlySet<number>
 }
 
 function makeError(
@@ -49,7 +53,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 const TOP_LEVEL_KEYS = new Set(['schemaVersion', 'nodes', 'edges'])
 const KNOWN_TYPES = new Set<string>(NODE_TYPES)
-const RETRYABLE_TYPES = new Set<string>(['llm', 'http', 'knowledge'])
+const RETRYABLE_TYPES = new Set<string>(['llm', 'http', 'knowledge', 'agent'])
 
 /** 结构校验（保存草稿 / 创建工作流时使用）：只检查 schema 与类型，不检查业务规则。 */
 export function validateDefinitionStructure(definition: unknown): ValidationError[] {
@@ -184,6 +188,27 @@ function collectTemplateStrings(node: Record<string, unknown>): TemplateRef[] {
     }
     case 'knowledge': {
       push('.config.query', config.query)
+      break
+    }
+    case 'agent': {
+      push('.config.systemPrompt', config.systemPrompt)
+      push('.config.userPrompt', config.userPrompt)
+      if (Array.isArray(config.tools)) {
+        config.tools.forEach((tool, index) => {
+          if (!isRecord(tool) || tool.type !== 'http') return
+          const base = `.config.tools[${index}]`
+          push(`${base}.url`, tool.url)
+          collectKeyValues(tool.headers, `${base}.headers`)
+          collectKeyValues(tool.query, `${base}.query`)
+          if (tool.bodyType === 'text') {
+            push(`${base}.body`, tool.body)
+          } else if (tool.bodyType === 'json') {
+            collectJsonStrings(tool.body, `${base}.body`)
+          } else if (tool.bodyType === 'form') {
+            collectKeyValues(tool.body, `${base}.body`)
+          }
+        })
+      }
       break
     }
     default:
@@ -472,6 +497,143 @@ export function validateWorkflowDefinition(
         }
         if (typeof config.topK === 'number' && (config.topK < 1 || config.topK > 10)) {
           push(makeError('INVALID_CONFIG', 'knowledge.topK 需为 1～10', { nodeId: nodeIdForError, path: `${path}.config.topK` }))
+        }
+        break
+      }
+      case 'agent': {
+        const modelConfigId = config.modelConfigId
+        if (typeof modelConfigId !== 'number' || !Number.isInteger(modelConfigId) || modelConfigId <= 0) {
+          push(makeError('INVALID_CONFIG', 'agent 节点缺少 modelConfigId', { nodeId: nodeIdForError, path: `${path}.config.modelConfigId` }))
+        } else if (!ctx.chatModelConfigIds.has(modelConfigId)) {
+          push(makeError('MODEL_CONFIG_NOT_FOUND', `模型配置不存在或不可用：${modelConfigId}`, { nodeId: nodeIdForError, path: `${path}.config.modelConfigId` }))
+        }
+        if (config.systemPrompt !== undefined && config.systemPrompt !== null) {
+          if (typeof config.systemPrompt !== 'string') {
+            push(makeError('INVALID_CONFIG', 'agent.systemPrompt 必须是字符串', { nodeId: nodeIdForError, path: `${path}.config.systemPrompt` }))
+          } else if (config.systemPrompt.length > DEFINITION_LIMITS.MAX_PROMPT_LENGTH) {
+            push(makeError('INVALID_CONFIG', `agent.systemPrompt 长度不能超过 ${DEFINITION_LIMITS.MAX_PROMPT_LENGTH} 个字符`, { nodeId: nodeIdForError, path: `${path}.config.systemPrompt` }))
+          }
+        }
+        if (typeof config.userPrompt !== 'string') {
+          push(makeError('INVALID_CONFIG', 'agent 节点缺少 userPrompt', { nodeId: nodeIdForError, path: `${path}.config.userPrompt` }))
+        } else if (config.userPrompt.length > DEFINITION_LIMITS.MAX_PROMPT_LENGTH) {
+          push(makeError('INVALID_CONFIG', `agent.userPrompt 长度不能超过 ${DEFINITION_LIMITS.MAX_PROMPT_LENGTH} 个字符`, { nodeId: nodeIdForError, path: `${path}.config.userPrompt` }))
+        }
+        if (config.temperature !== undefined && config.temperature !== null) {
+          if (
+            typeof config.temperature !== 'number' ||
+            !Number.isFinite(config.temperature) ||
+            config.temperature < DEFINITION_LIMITS.MIN_LLM_TEMPERATURE ||
+            config.temperature > DEFINITION_LIMITS.MAX_LLM_TEMPERATURE
+          ) {
+            push(makeError('INVALID_CONFIG', 'agent.temperature 取值范围为 0～2', { nodeId: nodeIdForError, path: `${path}.config.temperature` }))
+          }
+        }
+        if (config.maxTokens !== undefined && config.maxTokens !== null) {
+          if (
+            typeof config.maxTokens !== 'number' ||
+            !Number.isInteger(config.maxTokens) ||
+            config.maxTokens < DEFINITION_LIMITS.MIN_LLM_MAX_TOKENS ||
+            config.maxTokens > DEFINITION_LIMITS.MAX_LLM_MAX_TOKENS
+          ) {
+            push(makeError('INVALID_CONFIG', 'agent.maxTokens 取值范围为 1～8192', { nodeId: nodeIdForError, path: `${path}.config.maxTokens` }))
+          }
+        }
+        if (config.maxIterations !== undefined && config.maxIterations !== null) {
+          if (
+            typeof config.maxIterations !== 'number' ||
+            !Number.isInteger(config.maxIterations) ||
+            config.maxIterations < DEFINITION_LIMITS.MIN_AGENT_MAX_ITERATIONS ||
+            config.maxIterations > DEFINITION_LIMITS.MAX_AGENT_MAX_ITERATIONS
+          ) {
+            push(makeError('INVALID_CONFIG', 'agent.maxIterations 取值范围为 1～10', { nodeId: nodeIdForError, path: `${path}.config.maxIterations` }))
+          }
+        }
+        if (config.tools !== undefined && config.tools !== null) {
+          if (!Array.isArray(config.tools)) {
+            push(makeError('INVALID_CONFIG', 'agent.tools 必须为数组', { nodeId: nodeIdForError, path: `${path}.config.tools` }))
+          } else {
+            if (config.tools.length > DEFINITION_LIMITS.MAX_AGENT_TOOLS) {
+              push(makeError('INVALID_CONFIG', `agent.tools 最多 ${DEFINITION_LIMITS.MAX_AGENT_TOOLS} 项`, { nodeId: nodeIdForError, path: `${path}.config.tools` }))
+            }
+            const toolNames = new Set<string>()
+            config.tools.forEach((tool, toolIndex) => {
+              const toolPath = `${path}.config.tools[${toolIndex}]`
+              if (!isRecord(tool)) {
+                push(makeError('INVALID_CONFIG', 'agent.tools 项必须为对象', { nodeId: nodeIdForError, path: toolPath }))
+                return
+              }
+              const toolType = typeof tool.type === 'string' ? tool.type : ''
+              if (!(AGENT_TOOL_TYPES as readonly string[]).includes(toolType)) {
+                push(makeError('INVALID_CONFIG', 'agent 工具 type 必须为 knowledge 或 http', { nodeId: nodeIdForError, path: `${toolPath}.type` }))
+              }
+              const toolName = typeof tool.name === 'string' ? tool.name : ''
+              if (!AGENT_TOOL_NAME_PATTERN.test(toolName)) {
+                push(makeError('INVALID_CONFIG', `agent 工具名称不合法：${toolName || '(空)'}`, { nodeId: nodeIdForError, path: `${toolPath}.name` }))
+              } else if (toolNames.has(toolName)) {
+                push(makeError('INVALID_CONFIG', `agent 工具名称重复：${toolName}`, { nodeId: nodeIdForError, path: `${toolPath}.name` }))
+              } else {
+                toolNames.add(toolName)
+              }
+              const description = typeof tool.description === 'string' ? tool.description : ''
+              if (
+                typeof tool.description !== 'string' ||
+                description.length < 1 ||
+                description.length > DEFINITION_LIMITS.MAX_AGENT_TOOL_DESCRIPTION_LENGTH
+              ) {
+                push(makeError('INVALID_CONFIG', `agent 工具 description 需为 1～${DEFINITION_LIMITS.MAX_AGENT_TOOL_DESCRIPTION_LENGTH} 个字符`, { nodeId: nodeIdForError, path: `${toolPath}.description` }))
+              }
+              if (toolType === 'knowledge') {
+                const kbId = tool.knowledgeBaseId
+                if (typeof kbId !== 'number' || !Number.isInteger(kbId) || kbId <= 0) {
+                  push(makeError('INVALID_CONFIG', '知识库工具缺少 knowledgeBaseId', { nodeId: nodeIdForError, path: `${toolPath}.knowledgeBaseId` }))
+                } else if (!ctx.knowledgeBaseIds.has(kbId)) {
+                  push(makeError('KNOWLEDGE_BASE_NOT_FOUND', `知识库不存在或不可用：${kbId}`, { nodeId: nodeIdForError, path: `${toolPath}.knowledgeBaseId` }))
+                }
+                if (
+                  tool.topK !== undefined &&
+                  tool.topK !== null &&
+                  (typeof tool.topK !== 'number' ||
+                    !Number.isInteger(tool.topK) ||
+                    tool.topK < DEFINITION_LIMITS.MIN_KNOWLEDGE_TOPK ||
+                    tool.topK > DEFINITION_LIMITS.MAX_KNOWLEDGE_TOPK)
+                ) {
+                  push(makeError('INVALID_CONFIG', '知识库工具 topK 需为 1～10', { nodeId: nodeIdForError, path: `${toolPath}.topK` }))
+                }
+                if (
+                  tool.scoreThreshold !== undefined &&
+                  tool.scoreThreshold !== null &&
+                  (typeof tool.scoreThreshold !== 'number' ||
+                    !Number.isFinite(tool.scoreThreshold) ||
+                    tool.scoreThreshold < DEFINITION_LIMITS.MIN_KNOWLEDGE_SCORE_THRESHOLD ||
+                    tool.scoreThreshold > DEFINITION_LIMITS.MAX_KNOWLEDGE_SCORE_THRESHOLD)
+                ) {
+                  push(makeError('INVALID_CONFIG', '知识库工具 scoreThreshold 需为 0～1', { nodeId: nodeIdForError, path: `${toolPath}.scoreThreshold` }))
+                }
+              } else if (toolType === 'http') {
+                if (typeof tool.method !== 'string' || !(HTTP_METHODS as readonly string[]).includes(tool.method)) {
+                  push(makeError('INVALID_CONFIG', 'HTTP 工具 method 不合法', { nodeId: nodeIdForError, path: `${toolPath}.method` }))
+                }
+                if (typeof tool.url !== 'string' || tool.url.length === 0 || !/^https?:\/\//.test(tool.url)) {
+                  push(makeError('INVALID_CONFIG', 'HTTP 工具 url 必须以 http:// 或 https:// 开头', { nodeId: nodeIdForError, path: `${toolPath}.url` }))
+                }
+                if (
+                  tool.bodyType !== undefined &&
+                  (typeof tool.bodyType !== 'string' || !(HTTP_BODY_TYPES as readonly string[]).includes(tool.bodyType))
+                ) {
+                  push(makeError('INVALID_CONFIG', 'HTTP 工具 bodyType 不合法', { nodeId: nodeIdForError, path: `${toolPath}.bodyType` }))
+                }
+                for (const field of ['headers', 'query'] as const) {
+                  const list = tool[field]
+                  if (list !== undefined && !Array.isArray(list)) {
+                    push(makeError('INVALID_CONFIG', `HTTP 工具 ${field} 必须为数组`, { nodeId: nodeIdForError, path: `${toolPath}.${field}` }))
+                  } else if (Array.isArray(list) && list.length > DEFINITION_LIMITS.MAX_HTTP_HEADERS) {
+                    push(makeError('INVALID_CONFIG', `HTTP 工具 ${field} 最多 20 项`, { nodeId: nodeIdForError, path: `${toolPath}.${field}` }))
+                  }
+                }
+              }
+            })
+          }
         }
         break
       }

@@ -149,7 +149,7 @@ export function NodeConfigPanel({ workflow }: NodeConfigPanelProps) {
                 <div>
                   <p className="text-sm font-medium">失败后重试</p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    仅对可重试错误（网络、超时、429/5xx）按指数退避重试；仅 llm / http / knowledge 支持
+                    仅对可重试错误（网络、超时、429/5xx）按指数退避重试；仅 llm / agent / http / knowledge 支持
                   </p>
                 </div>
                 <Switch

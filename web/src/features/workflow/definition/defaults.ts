@@ -11,7 +11,13 @@ import {
   NODE_ID_PATTERN,
   NODE_TYPE_META,
 } from './constants'
-import { SCHEMA_VERSION, type NodeType, type WorkflowDefinition } from './types'
+import {
+  SCHEMA_VERSION,
+  type AgentTool,
+  type AgentToolType,
+  type NodeType,
+  type WorkflowDefinition,
+} from './types'
 
 const ID_SUFFIX_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789'
 
@@ -122,6 +128,18 @@ function defaultKnowledgeConfig(): Record<string, unknown> {
   }
 }
 
+function defaultAgentConfig(): Record<string, unknown> {
+  return {
+    modelConfigId: 0,
+    systemPrompt: '',
+    userPrompt: '',
+    temperature: DEFINITION_LIMITS.DEFAULT_LLM_TEMPERATURE,
+    maxTokens: DEFINITION_LIMITS.DEFAULT_LLM_MAX_TOKENS,
+    maxIterations: DEFINITION_LIMITS.DEFAULT_AGENT_MAX_ITERATIONS,
+    tools: [],
+  }
+}
+
 const DEFAULT_CONFIG_FACTORIES: Record<NodeType, () => Record<string, unknown>> = {
   start: defaultStartConfig,
   end: defaultEndConfig,
@@ -129,11 +147,32 @@ const DEFAULT_CONFIG_FACTORIES: Record<NodeType, () => Record<string, unknown>> 
   condition: defaultConditionConfig,
   http: defaultHttpConfig,
   knowledge: defaultKnowledgeConfig,
+  agent: defaultAgentConfig,
 }
 
 /** 新建节点时按类型生成一份默认 config（每次返回新对象，可安全修改）。 */
 export function createDefaultNodeConfig(type: NodeType): Record<string, unknown> {
   return DEFAULT_CONFIG_FACTORIES[type]()
+}
+
+/** 新建工具时的默认配置（workflow-engine.md 4.7；name / description 由调用方填写）。 */
+export function createDefaultAgentTool(type: AgentToolType, name = ''): AgentTool {
+  if (type === 'knowledge') {
+    return {
+      type: 'knowledge',
+      name,
+      description: '',
+      knowledgeBaseId: 0,
+      topK: DEFINITION_LIMITS.DEFAULT_KNOWLEDGE_TOPK,
+      scoreThreshold: DEFINITION_LIMITS.DEFAULT_KNOWLEDGE_SCORE_THRESHOLD,
+    }
+  }
+  return {
+    type: 'http',
+    name,
+    description: '',
+    ...defaultHttpConfig(),
+  } as AgentTool
 }
 
 /** 节点的默认显示名（workflow-engine.md 第 3 节：缺省时按类型给默认名）。 */

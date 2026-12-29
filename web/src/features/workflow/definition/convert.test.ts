@@ -261,14 +261,71 @@ describe('definitionToGraph / graphToDefinition', () => {
     expect(backLlm.retry).toEqual({ maxAttempts: 2, backoffMs: 500 })
   })
 
-  it('非第一版节点类型（如 agent）不崩溃：映射为 unknown 节点并在导出时还原原 type', () => {
+  it('agent 节点作为已知类型加载与导出（可编辑 tools 等配置）', () => {
     const raw = {
       schemaVersion: 1,
       nodes: [
         {
           id: 'agent_1',
           type: 'agent',
-          name: '自主 Agent',
+          name: '订单助手',
+          position: { x: 1, y: 2 },
+          timeoutMs: 180000,
+          retry: { maxAttempts: 2, backoffMs: 1000 },
+          config: {
+            modelConfigId: 3,
+            systemPrompt: '你是订单助手',
+            userPrompt: '{{ start_1.question }}',
+            temperature: 0.3,
+            maxTokens: 1024,
+            maxIterations: 5,
+            tools: [
+              {
+                type: 'knowledge',
+                name: 'search_policy',
+                description: '检索售后政策知识库',
+                knowledgeBaseId: 1,
+                topK: 4,
+                scoreThreshold: 0,
+              },
+              {
+                type: 'http',
+                name: 'query_order',
+                description: '按订单号查询订单接口',
+                method: 'GET',
+                url: 'https://api.example.com/orders',
+                headers: [],
+                query: [{ key: 'orderId', value: '{{ start_1.orderId }}' }],
+                bodyType: 'none',
+                body: null,
+                failOnHttpError: true,
+              },
+            ],
+          },
+        },
+      ],
+      edges: [],
+    }
+    const definition = parseDefinition(raw)
+    const graph = definitionToGraph(definition)
+
+    expect(graph.nodes[0]?.type).toBe('agent')
+    expect(graph.nodes[0]?.data.kind).toBe('agent')
+    expect(graph.nodes[0]?.data.originalType).toBeUndefined()
+    expect(graph.nodes[0]?.data.config).toEqual(raw.nodes[0]?.config)
+
+    const back = graphToDefinition(graph.nodes, graph.edges)
+    expect(back).toEqual(raw)
+  })
+
+  it('保留类型（如 human_approval / code）映射为 unknown 节点并在导出时还原原 type', () => {
+    const raw = {
+      schemaVersion: 1,
+      nodes: [
+        {
+          id: 'code_1',
+          type: 'code',
+          name: '代码节点',
           position: { x: 1, y: 2 },
           config: { goal: 'x' },
         },
@@ -280,7 +337,7 @@ describe('definitionToGraph / graphToDefinition', () => {
 
     expect(graph.nodes[0]?.type).toBe('unknown')
     expect(graph.nodes[0]?.data.kind).toBe('unknown')
-    expect(graph.nodes[0]?.data.originalType).toBe('agent')
+    expect(graph.nodes[0]?.data.originalType).toBe('code')
     expect(graph.nodes[0]?.data.config).toEqual({ goal: 'x' })
 
     const back = graphToDefinition(graph.nodes, graph.edges)

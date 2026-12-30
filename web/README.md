@@ -1,6 +1,6 @@
 # web — FlowPilot Web 管理平台
 
-React + TypeScript + Vite + Tailwind CSS + shadcn/ui（画布编辑器使用 `@xyflow/react`）。
+React + TypeScript + Vite + Tailwind CSS + shadcn/ui（画布编辑器使用 `@xyflow/react`；运行结果 Markdown 渲染使用锁定版本的 `react-markdown` 10.1.0 + `remark-gfm` 4.0.1，不渲染原始 HTML）。
 Web 端支持第一版 6 种节点（start / end / llm / condition / http / knowledge）与第二版新增节点（agent / json_parse / human_approval / code）；后端接口未就绪时使用 MSW Mock 按 `docs/api/openapi.yaml` 开发，接口上线后切换真实联调。
 
 规范与契约见：根目录 [`AGENTS.md`](../AGENTS.md) 第 9 节、[`docs/api/openapi.yaml`](../docs/api/openapi.yaml)、[`docs/api/README.md`](../docs/api/README.md)、[`docs/workflow-engine.md`](../docs/workflow-engine.md)。
@@ -94,7 +94,7 @@ web/
 │   ├── features/
 │   │   ├── auth/                 # 登录、注册页
 │   │   ├── workflows/            # 工作流列表页（搜索/筛选/分页/创建/复制/删除）
-│   │   ├── execution/            # 执行相关：状态徽标、JsonView、RunLogList、RunInputForm、useRunStream、useRunApprovals、AgentOutputSummary、RunLivePanel、RunsPage、RunDetailPage
+│   │   ├── execution/            # 执行相关：状态徽标、JsonView、ResultView/resultPresentation（Markdown 结果展示与导出）、RunLogList、RunInputForm、useRunStream、useRunApprovals、AgentOutputSummary、RunLivePanel、RunsPage、RunDetailPage
 │   │   ├── approvals/            # 审批页 ApprovalsPage（/approvals）、ApprovalCard、ApprovalDecisionForm、状态徽标
 │   │   ├── published/            # 已发布工作流列表（/published）与详情/运行页（/published/:id）
 │   │   ├── knowledge/            # 知识库列表/详情、创建/编辑对话框、上传/粘贴文本对话框、文档轮询 Hook、上传与轮询纯函数
@@ -217,19 +217,28 @@ web/
 
 - 工具栏「调试」打开底部调试面板：按 start.inputs 生成运行输入表单（`RunInputForm` + `useRunInputForm`，与已发布页共用）；开始调试前自动保存草稿（冲突/保存失败则阻断），提交 `POST /workflows/{id}/runs { mode: "debug", input }`。
 - `useRunStream`：`fetch` + `ReadableStream` 消费 `GET /runs/{id}/events`（`Authorization` 头）；解析 `id:` / `event:` / `data:` 与 `: ping` 心跳；处理 `run.snapshot`、`run.started`、`node.started`、`node.finished`、`run.log`、`run.finished`；断线重连一次（重新以 snapshot 校准），不可用或两次失败后降级为 1 秒轮询 `GET /runs/{id}`；运行终态/切换运行/离开页面/关闭面板时 `AbortController.abort()`。
-- 画布节点显示实时状态徽标（运行中 / 成功 / 失败 / 已跳过 / 已取消）；调试面板展示节点状态列表、选中节点的 input / output / errorCode / errorMessage / attempt / durationMs、相关日志（`GET /runs/{id}/logs?afterId=&limit=` 增量补齐）、运行输出与错误（agent 节点额外展示输出摘要）；支持取消运行（`POST /runs/{id}/cancel`）、重新填写/重新运行；运行非终态且当前用户为触发者时展示待审批卡片（见「审批页面与运行内审批」）。
+- 画布节点显示实时状态徽标（运行中 / 成功 / 失败 / 已跳过 / 已取消）；调试面板展示节点状态列表、选中节点的 input / output / errorCode / errorMessage / attempt / durationMs、相关日志（`GET /runs/{id}/logs?afterId=&limit=` 增量补齐）、运行结果与错误（agent 节点额外展示输出摘要；运行结束后以 `ResultView` 展示最终结果）；支持取消运行（`POST /runs/{id}/cancel`）、重新填写/重新运行；运行非终态且当前用户为触发者时展示待审批卡片（见「审批页面与运行内审批」）。
 - `40002`（草稿校验未通过）把 `data.errors` 映射到画布并切到校验结果面板；`42901`（并发/每日上限）按信封 message 提示。
 
 ### 运行记录与已发布页
 
 - `/runs`：按工作流（我的工作流下拉）、状态、范围（全部可见 / 我触发的）筛选，条件写入 URL；分页；展示 runId、workflowName、运行模式、触发来源、状态（失败附带 errorCode）、创建时间、耗时。
-- `/runs/:id`：实时/历史详情——状态、模式、来源、版本、触发用户、时间与耗时、错误；运行输入/输出；节点时间线（按契约顺序）与选中节点详情（agent 节点展示输出摘要）；日志增量加载；运行中显示连接方式并支持取消；非终态且当前用户是触发者时展示待审批卡片与通过/拒绝操作。非所有者且非触发者访问返回 `40401`。
+- `/runs/:id`：实时/历史详情——状态、模式、来源、版本、触发用户、时间与耗时、错误；**运行结果区块优先展示 `ResultView`**（默认渲染 Markdown 结果，可切换原始 JSON），保留运行输入、节点时间线（按契约顺序）与选中节点详情（agent 节点展示输出摘要）、日志增量加载；运行中显示连接方式并支持取消；非终态且当前用户是触发者时展示待审批卡片与通过/拒绝操作。非所有者且非触发者访问返回 `40401`。
 - `/published`：已发布工作流列表（关键字、分页、作者/版本/发布时间/输入数）。
-- `/published/:id`：按 `inputs` 生成参数表单 → `POST /workflows/{id}/runs { mode: "published", input }` → `RunLivePanel`（复用 `useRunStream`）实时展示节点进度（含 skipped）、取消、最终输出/错误与日志，可跳转运行详情；运行非终态且当前用户为触发者时同样展示待审批卡片；非所有者只能看到自己触发的运行。
+- `/published/:id`：按 `inputs` 生成参数表单 → `POST /workflows/{id}/runs { mode: "published", input }` → `RunLivePanel`（复用 `useRunStream`）实时展示节点进度（含 skipped）、取消、最终输出/错误与日志；运行成功后直接内嵌 `ResultView` 渲染结果（无需进入运行记录），并可跳转运行详情；运行非终态且当前用户为触发者时同样展示待审批卡片；非所有者只能看到自己触发的运行。
+
+### 运行结果展示（ResultView）
+
+`src/features/execution/ResultView.tsx` + `resultPresentation.ts`（纯函数）统一承载 `RunDetailPage`、`RunLivePanel`、`DebugPanel` 的运行结果展示：
+
+- **输入与识别**：接受 `run.output`（string / object / null）。string 直接按 Markdown 渲染；object 按优先级识别字符串字段 `markdown` → `answer` → `content` → `text` → `result` → `summary` 作为 Markdown 主结果卡片；其余简单字段（string / number / boolean / null，如 `approved`、`comment`、`iterations`、`toolCallCount`）作为元信息标签展示；其余对象/数组字段收进可折叠“原始数据字段”；`{truncated: true, preview}` 显示截断提示与预览，空结果/运行中占位兼容。
+- **Markdown 安全渲染**：`react-markdown` + `remark-gfm`（`package.json` 锁定 `10.1.0` / `4.0.1`），支持标题、列表、粗体、行内代码、代码块、引用、GFM 表格、链接、分隔线；使用内置 `skipHtml`，不使用 `rehype-raw` / `dangerouslySetInnerHTML`，原始 HTML 不渲染；链接统一 `target="_blank" rel="noopener noreferrer"`；Tailwind 类适配亮/暗色。
+- **视图与操作**：默认“渲染结果”，可切换“原始 JSON”；提供“复制结果”（有 Markdown 时复制 Markdown，否则复制 JSON）、“下载 .md”（存在 Markdown 时显示）、“下载 .json”、“复制结果链接”（运行页 `/runs/{runId}`）；操作后 toast 提示成功/失败。
+- **位置**：`RunDetailPage` 在基本信息之后以独立“运行结果”区块优先展示（运行输入/节点执行/日志保留）；`RunLivePanel` 运行成功后直接内嵌渲染结果并保留查看运行详情链接；`DebugPanel` 运行结束后在左侧输出区域用 `ResultView` 展示最终结果（`data-testid` 保持 `run-output` / `live-run-output` / `debug-run-output`）。
 
 ### 单元测试（Vitest）
 
-- `pnpm test`（`vitest run`）当前共 **17 个测试文件 135 个用例**，覆盖：definition（`convert` / `defaults` / `validation` / `connection` / `condition` / `dominance` / `variables` / `template` / `runInput`）、`api/sse` 与 `api/approvals`、`features/knowledge/utils`、`features/execution/useRunApprovals`（审批轮询条件与节点匹配）、`mocks/workflow-validator`（含 V2 节点校验）、`mocks/run-simulator`（含 agent/json_parse）、`mocks/approval-simulator`（审批等待/通过/拒绝/超时/标题为空）、`mocks/code-simulator`（受限 JS 执行与错误码）。
+- `pnpm test`（`vitest run`）当前共 **19 个测试文件 152 个用例**，覆盖：definition（`convert` / `defaults` / `validation` / `connection` / `condition` / `dominance` / `variables` / `template` / `runInput`）、`api/sse` 与 `api/approvals`、`features/knowledge/utils`、`features/execution/useRunApprovals`（审批轮询条件与节点匹配）、`features/execution/resultPresentation`（结果字段识别 / 截断 / 下载内容）、`features/execution/ResultView`（Markdown 渲染与 HTML 安全）、`mocks/workflow-validator`（含 V2 节点校验）、`mocks/run-simulator`（含 agent/json_parse）、`mocks/approval-simulator`（审批等待/通过/拒绝/超时/标题为空）、`mocks/code-simulator`（受限 JS 执行与错误码）。
 
 ## 知识库（P4）
 
@@ -267,7 +276,7 @@ web/
 - `src/router/index.tsx` 对每个路由页面使用 `React.lazy` + `Suspense` 拆分为独立 chunk（加载中显示统一的「加载中…」占位）：
   编辑器（React Flow + 表单 + 调试面板）、知识库、模型配置、运行记录、已发布等页面按访问按需下载，登录页与主框架保持轻量。
 - `src/main.tsx` 启用 Mock 时分别动态加载 `msw/browser` 与 `./mocks/handlers`，Mock 相关代码只在 `VITE_USE_MOCK` 开启时下载，且各自成为独立 chunk。
-- `pnpm run build` 不再出现单 chunk > 500KB 的体积提示：最大 chunk 为入口（含 React / 路由 / axios / zustand，约 471KB minified），编辑器约 352KB，Mock 相关 chunk 约 87KB + 106KB。
+- `pnpm run build` 不再出现单 chunk > 500KB 的体积提示：最大 chunk 为入口（含 React / 路由 / axios / zustand，约 471KB minified），编辑器约 352KB，运行日志/结果展示共享 chunk 约 181KB，Mock 相关 chunk 约 87KB + 106KB。
 
 ## E2E 冒烟（Playwright）
 
@@ -280,7 +289,7 @@ pnpm test:e2e                           # 自动启动 Vite（127.0.0.1:5173，V
 
 - 也可使用本机已安装的 Chrome：`PLAYWRIGHT_CHANNEL=chrome pnpm test:e2e`（无需下载 Chromium）。
 - 配置见 `playwright.config.ts`：`webServer` 自动启动 `pnpm dev --host 127.0.0.1 --port 5173 --strictPort` 并注入 `VITE_USE_MOCK=true`；单 worker 顺序执行；每个用例使用独立浏览器上下文（localStorage 隔离 → Mock 数据按用例隔离）；失败时保留 trace / 截图（`test-results/` 已忽略）。
-- 当前 Mock 模式共 20 个用例，结果 **11 passed / 9 skipped**（`real-backend.spec.ts` 5 个与 `real-backend-v2.spec.ts` 4 个因未设置 `E2E_REAL=1` 自动 skip）。
+- 当前 Mock 模式共 21 个用例，结果 **12 passed / 9 skipped**（`real-backend.spec.ts` 5 个与 `real-backend-v2.spec.ts` 4 个因未设置 `E2E_REAL=1` 自动 skip）。
 - Mock 用例（`e2e/`）：
   - `auth.spec.ts`：注册 → 自动登录 → 退出 → 错误密码提示 → 新账号登录 → 重复用户名提示；
   - `models.spec.ts`：创建 chat + embedding 模型配置、掩码展示与明文不出现在页面、连通性测试、类型筛选；`opencode_go` 默认 Base URL 与提示文案；
@@ -290,6 +299,7 @@ pnpm test:e2e                           # 自动启动 Vite（127.0.0.1:5173，V
   - `json-parse.spec.ts`：创建 json_parse 节点、input 变量选择器、非法 path 校验定位、调试运行提取字段与缺失路径 `JSON_PATH_NOT_FOUND`；
   - `approvals.spec.ts`：human_approval 调试进入待审批（审批卡片）→ 审批页通过并填写意见 → 运行成功输出 `approved/comment`；运行详情拒绝 → `APPROVAL_REJECTED` 且审批记录 `rejected`；
   - `code-node.spec.ts`：创建 code 节点、input 变量选择器、空白代码校验定位、ES5.1 转换调试运行输出 `{value}`、语法错误失败 `CODE_EXECUTION_FAILED`；
+  - `result-view.spec.ts`：code 节点返回含标题/列表/粗体/行内代码/代码块/引用/表格/链接/分隔线的 Markdown answer → 调试面板、已发布实时面板与运行详情均默认渲染 Markdown（非 JSON 文本框），支持切换原始 JSON 与复制/下载按钮；
   - `guards.spec.ts`：未登录访问 `/workflows` 重定向到 `/login`；新用户访问他人运行详情/编辑器返回 40401 错误页、运行记录为空。
 - 辅助方法在 `e2e/helpers.ts`（登录/注册/退出、Mock API 调用、节点 ID 枚举、拖拽连线等）；连线拖拽会先朝目标方向移动再落点，避免触发 React Flow 的 `autoPanOnConnect` 导致坐标偏移。
 

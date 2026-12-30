@@ -13,6 +13,7 @@ import { cn } from '@/lib/utils'
 import { AgentOutputSummary } from './AgentOutputSummary'
 import { useRunApprovals } from './useRunApprovals'
 import { JsonView } from './JsonView'
+import { ResultView } from './ResultView'
 import { RunLogList } from './RunLogList'
 import {
   NodeRunStatusBadge,
@@ -216,23 +217,27 @@ export function RunDetailPage() {
         </dl>
       </section>
 
-      {/* 输入 / 输出 */}
-      <div className="mb-4 grid gap-4 md:grid-cols-2">
-        <section className="rounded-lg border bg-card p-4">
-          <h2 className="mb-2 text-sm font-medium">运行输入</h2>
-          <JsonView value={run.input} testId="run-input" />
-        </section>
-        <section className="rounded-lg border bg-card p-4">
-          <h2 className="mb-2 text-sm font-medium">运行输出</h2>
-          {run.output !== undefined && run.output !== null ? (
-            <JsonView value={run.output} testId="run-output" />
-          ) : (
-            <p className="text-xs text-muted-foreground">
-              {terminal ? '该运行没有输出' : '运行结束后展示最终输出'}
-            </p>
-          )}
-        </section>
-      </div>
+      {/* 运行结果（优先展示渲染后的 Markdown / 元信息） */}
+      <section
+        className="mb-4 rounded-lg border bg-card p-4"
+        aria-label="运行结果"
+        data-testid="run-result-section"
+      >
+        <h2 className="mb-2 text-sm font-medium">运行结果</h2>
+        {run.output !== undefined && run.output !== null ? (
+          <ResultView value={run.output} testId="run-output" runId={run.id} />
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            {terminal ? '该运行没有输出' : '运行结束后展示最终输出'}
+          </p>
+        )}
+      </section>
+
+      {/* 运行输入 */}
+      <section className="mb-4 rounded-lg border bg-card p-4">
+        <h2 className="mb-2 text-sm font-medium">运行输入</h2>
+        <JsonView value={run.input} testId="run-input" />
+      </section>
 
       {/* 节点执行 */}
       <section className="mb-4 rounded-lg border bg-card" aria-label="节点执行">

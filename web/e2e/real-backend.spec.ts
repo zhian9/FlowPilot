@@ -174,7 +174,7 @@ test.describe('真实后端回归（VITE_USE_MOCK=false）', () => {
 
     // 保存：revision 递增
     const header = page.locator('header').first()
-    const revBeforeMatch = /r(\d+)/.exec(await header.innerText())
+    const revBeforeMatch = /[^A-Za-z0-9_]r([0-9]+)(?![0-9])/.exec(await header.innerText())
     const revBefore = revBeforeMatch ? Number(revBeforeMatch[1]) : 0
     expect(revBefore).toBeGreaterThan(0)
     await page.getByTestId('editor-save').click()

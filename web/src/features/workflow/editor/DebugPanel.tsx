@@ -14,6 +14,7 @@ import { ApprovalCard } from '@/features/approvals/ApprovalCard'
 import { AgentOutputSummary } from '@/features/execution/AgentOutputSummary'
 import { JsonView } from '@/features/execution/JsonView'
 import { RunLogList } from '@/features/execution/RunLogList'
+import { ResultView } from '@/features/execution/ResultView'
 import { RunInputForm } from '@/features/execution/RunInputForm'
 import {
   NodeRunStatusBadge,
@@ -221,7 +222,7 @@ export function DebugPanel({
         </Button>
       </header>
 
-      <div className="grid min-h-0 flex-1 grid-cols-[270px_210px_1fr] divide-x">
+      <div className="grid min-h-0 flex-1 grid-cols-[320px_200px_1fr] divide-x">
         {/* 左：输入表单与操作 */}
         <div className="min-h-0 space-y-3 overflow-y-auto p-3">
           {!startNode ? (
@@ -333,10 +334,10 @@ export function DebugPanel({
             </div>
           ) : null}
 
-          {run && terminal && run.output ? (
+          {run && terminal && run.output !== undefined && run.output !== null ? (
             <div className="space-y-1">
-              <p className="text-xs font-medium text-muted-foreground">运行输出</p>
-              <JsonView value={run.output} testId="debug-run-output" />
+              <p className="text-xs font-medium text-muted-foreground">运行结果</p>
+              <ResultView value={run.output} testId="debug-run-output" runId={debugRunId} />
             </div>
           ) : null}
         </div>

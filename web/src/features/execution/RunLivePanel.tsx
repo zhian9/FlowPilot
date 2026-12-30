@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import { formatDateTime, formatDuration } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-import { JsonView } from './JsonView'
+import { ResultView } from './ResultView'
 import { RunLogList } from './RunLogList'
 import { NodeRunStatusBadge, RunStatusBadge, isTerminalRunStatus } from './status'
 import { useRunApprovals } from './useRunApprovals'
@@ -179,11 +179,11 @@ export function RunLivePanel({ runId, className }: RunLivePanelProps) {
           </div>
 
           {terminal ? (
-            <div className="grid gap-3 md:grid-cols-2">
+            <div className="space-y-3">
               <div>
-                <p className="mb-1.5 text-xs font-medium text-muted-foreground">运行输出</p>
-                {run.output ? (
-                  <JsonView value={run.output} testId="live-run-output" />
+                <p className="mb-1.5 text-xs font-medium text-muted-foreground">运行结果</p>
+                {run.output !== undefined && run.output !== null ? (
+                  <ResultView value={run.output} testId="live-run-output" runId={runId} />
                 ) : (
                   <p className="text-xs text-muted-foreground">该运行没有输出</p>
                 )}

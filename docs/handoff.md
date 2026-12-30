@@ -22,8 +22,9 @@
 | V2-R4：Code 节点（受限 JavaScript 执行） | ✅ 完成并真实验收：后端 `1abd524`（goja 锁定兼容 Go 1.24 版本）、前端 `297e604`；真实栈验证转换输出、原始类型 input、发布运行、宿主机能力隔离/动态代码拦截、语法/运行/非 JSON 返回值 `CODE_EXECUTION_FAILED`、死循环 `NODE_TIMEOUT`（1.8s）与取消中断（250ms），Web 真实后端编辑/校验/调试通过 |
 | V2-R5：质量收尾（迁移 CLI 安全化 + V2 真实后端 E2E 扩展） | ✅ 完成：后端 `c5fdee1`（`migrate down` 默认 1 步、支持 `down N`，隔离库实测 down/1/N/基线/恢复与非法参数）、前端 `bf37a57`（新增 `real-backend-v2.spec.ts`，真实后端 E2E 9/9、Mock E2E 11 passed/9 skipped） |
 | V2-R6：集成测试真实环境验证 + Web README 同步 | ✅ 完成：后端 `f7ae0ba`（隔离库+Docker 中间件 `-tags=integration -count=1 ./...` 全量通过两次，修复 RunLifecycle 测试残留 pending 运行清理）、前端 `2a9512b`（同步 `web/README.md`，typecheck/test 135/build 通过） |
+| V2-R7：运行结果 Markdown 渲染与结果展示体验修复 | ✅ 完成：前端 `6ffa9f7`（ResultView + react-markdown/remark-gfm，RunDetail/RunLivePanel/DebugPanel 渲染结果、切换原始 JSON、复制/下载 .md/.json/复制链接）；Vitest 152/152、Mock E2E 12 passed/9 skipped、真实后端 E2E 9/9，真实 UI 验证 Eino 计划 h1/列表/meta/按钮全部正常 |
 
-最近提交：`f7ae0ba backend: 修复执行集成测试 RunLifecycle 残留 pending 运行未清理`、`2a9512b web: 同步更新 README（V2 节点、审批页面与测试说明）`、`09fc95e docs: 完成 V2-R5 质量收尾验收与第二版总结`、`c5fdee1 backend: 迁移 CLI down 安全化`、`bf37a57 web: 新增 V2 节点真实后端 E2E`、`6c0406d docs: 验收 V2-R4 并规划 V2-R5`。
+最近提交：`6ffa9f7 web: 新增运行结果 Markdown 渲染与结果展示体验修复`、`f7ae0ba backend: 修复执行集成测试 RunLifecycle 残留 pending 运行清理`、`2a9512b web: 同步更新 README`、`09fc95e docs: 完成 V2-R5 质量收尾验收`、`c5fdee1 backend: 迁移 CLI down 安全化`、`bf37a57 web: 新增 V2 节点真实后端 E2E`。
 
 ## 2. 待办清单（按优先级）
 
@@ -38,7 +39,8 @@
 8. **V2-R4 已完成并推送**（Code 节点）：真实栈验证普通/原始类型输入、发布运行、沙箱隔离（宿主机能力 undefined、eval/Function/constructor 拦截）、各类 `CODE_EXECUTION_FAILED`、死循环超时与取消中断；Web 真实后端 UI smoke 通过。
 9. **V2-R5 已完成并推送**（质量收尾）：`cmd/migrate down` 默认只回滚 1 步、支持 `down N`，隔离测试库实测 up→down→down 2→down 10（基线）→down→up 恢复、down 1→up、非法参数非 0 退出均通过；`real-backend-v2.spec.ts` 覆盖 `json_parse`/`code`/`human_approval`（通过+拒绝），真实后端 E2E 9/9 通过。
 10. **V2-R6 已完成并推送**（收尾）：后端在隔离测试库 `flowpilot_integration_test` + Docker 中间件（MySQL 3307 / Redis 6380 / Qdrant 6333 / MinIO 9000）下运行 `go test -tags=integration -count=1 ./...` 全部包通过（连续两次，测试后库已清理；修复 `RunLifecycle` 测试残留 pending 运行未清理）；前端 `web/README.md` 已同步 V2 节点、审批页、API 与测试说明。
-11. **第二版计划内工作全部完成**（`agent` / `json_parse` / `human_approval` / `code` 节点、审批流、质量收尾与集成测试）。后续可选方向需确认范围：恢复微信小程序（需 AppID/开发者工具）、LLM 流式输出、更多节点或协作功能等。
+11. **V2-R7 已完成并推送**（结果展示体验）：运行结果不再只是 JSON 文本框——`ResultView` 自动识别 `markdown/answer/content/text/result/summary` 渲染 Markdown（标题/列表/代码块/GFM 表格/链接，禁原始 HTML），元信息字段单独展示，支持切换原始 JSON、复制结果、下载 `.md/.json`、复制结果链接；已接入运行详情页、已发布运行实时面板、编辑器调试面板。
+12. **第二版计划内工作全部完成**（`agent` / `json_parse` / `human_approval` / `code` 节点、审批流、质量收尾、集成测试与结果展示体验）。后续可选方向需确认范围：恢复微信小程序（需 AppID/开发者工具）、LLM 流式输出、更多节点或协作功能等。
 
 ## 3. 机器 1（已跑通的参考环境，Windows 11）
 

@@ -41,7 +41,8 @@
 9. **V2-R5 已完成并推送**（质量收尾）：`cmd/migrate down` 默认只回滚 1 步、支持 `down N`，隔离测试库实测 up→down→down 2→down 10（基线）→down→up 恢复、down 1→up、非法参数非 0 退出均通过；`real-backend-v2.spec.ts` 覆盖 `json_parse`/`code`/`human_approval`（通过+拒绝），真实后端 E2E 9/9 通过。
 10. **V2-R6 已完成并推送**（收尾）：后端在隔离测试库 `flowpilot_integration_test` + Docker 中间件（MySQL 3307 / Redis 6380 / Qdrant 6333 / MinIO 9000）下运行 `go test -tags=integration -count=1 ./...` 全部包通过（连续两次，测试后库已清理；修复 `RunLifecycle` 测试残留 pending 运行未清理）；前端 `web/README.md` 已同步 V2 节点、审批页、API 与测试说明。
 11. **V2-R7 已完成并推送**（结果展示体验）：运行结果不再只是 JSON 文本框——`ResultView` 自动识别 `markdown/answer/content/text/result/summary` 渲染 Markdown（标题/列表/代码块/GFM 表格/链接，禁原始 HTML），元信息字段单独展示，支持切换原始 JSON、复制结果、下载 `.md/.json`、复制结果链接；已接入运行详情页、已发布运行实时面板、编辑器调试面板。
-12. **第二版计划内工作全部完成**（`agent` / `json_parse` / `human_approval` / `code` 节点、审批流、质量收尾、集成测试与结果展示体验）。后续可选方向需确认范围：恢复微信小程序（需 AppID/开发者工具）、LLM 流式输出、更多节点或协作功能等。
+12. **V2-R8 已完成并推送**（运行结果任务清单）：`run.output.tasks[]` 约定 + `run_checklist_items`（迁移 0007）+ `GET/PUT /runs/{id}/checklist`；Web ResultView 在运行详情/已发布实时面板/调试面板展示按天分组清单与进度，触发者可勾选（乐观更新、刷盘持久化），非触发者只读；真实栈已验证 56 项每日任务勾选/刷新保持/取消/越权。Eino 学习计划工作流 30 已升级发布 v3（含 4 周 × 每天 2 项任务清单）。
+13. **第二版计划内工作全部完成**（`agent` / `json_parse` / `human_approval` / `code` 节点、审批流、质量收尾、集成测试、结果 Markdown 渲染与任务清单）。后续可选方向需确认范围：恢复微信小程序（需 AppID/开发者工具）、LLM 流式输出、更多节点或协作功能等。
 
 ## 3. 机器 1（已跑通的参考环境，Windows 11）
 

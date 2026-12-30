@@ -236,3 +236,21 @@ func toApprovalDTO(a *NodeApproval, workflowID int64, workflowName string) Appro
 		CreatedAt:       response.FormatTime(a.CreatedAt),
 	}
 }
+
+// RunChecklistDTO is the body of GET /runs/{id}/checklist (OpenAPI RunChecklist).
+type RunChecklistDTO struct {
+	CheckedTaskIDs []string `json:"checkedTaskIds"`
+}
+
+// ChecklistToggleRequest is the body of PUT /runs/{id}/checklist/{taskId}.
+// Checked is a pointer so a missing/null field is distinguishable from false.
+type ChecklistToggleRequest struct {
+	Checked *bool `json:"checked"`
+}
+
+// ChecklistToggleResultDTO is the body of PUT /runs/{id}/checklist/{taskId}.
+type ChecklistToggleResultDTO struct {
+	TaskID    string `json:"taskId"`
+	Checked   bool   `json:"checked"`
+	UpdatedAt string `json:"updatedAt"`
+}

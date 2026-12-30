@@ -579,3 +579,43 @@ func (r *Repo) CancelApproval(ctx context.Context, id int64, now time.Time) (boo
 	}
 	return res.RowsAffected > 0, nil
 }
+
+// ListChecklistTaskIDs returns the checked task IDs for a run.
+func (r *Repo) ListChecklistTaskIDs(ctx context.Context, runID int64) ([]string, error) {
+	var ids []string
+	if err := r.db.WithContext(ctx).Model(&RunChecklistItem{}).
+		Where("run_id = ?", runID).
+		Order("task_id ASC").
+		Pluck("task_id", &ids).Error; err != nil {
+		return nil, fmt.Errorf("list run checklist items: %w", err)
+	}
+	return ids, nil
+}
+
+// UpsertChecklistItem idempotently records a checked task for a run. Repeated
+// checks update checked_at/updated_at; created_at is kept from the first row.
+func (r *Repo) UpsertChecklistItem(ctx context.Context, item *RunChecklistItem) error {
+	err := r.db.WithContext(ctx).
+		Clauses(clause.OnConflict{
+			Columns: []clause.Column{{Name: "run_id"}, {Name: "task_id"}},
+			DoUpdates: clause.Assignments(map[string]any{
+				"checked_at": item.CheckedAt,
+				"updated_at": item.UpdatedAt,
+			}),
+		}).
+		Create(item).Error
+	if err != nil {
+		return fmt.Errorf("upsert run checklist item: %w", err)
+	}
+	return nil
+}
+
+// DeleteChecklistItem idempotently removes a checked task for a run.
+func (r *Repo) DeleteChecklistItem(ctx context.Context, runID int64, taskID string) error {
+	if err := r.db.WithContext(ctx).
+		Where("run_id = ? AND task_id = ?", runID, taskID).
+		Delete(&RunChecklistItem{}).Error; err != nil {
+		return fmt.Errorf("delete run checklist item: %w", err)
+	}
+	return nil
+}

@@ -124,3 +124,16 @@ type NodeApproval struct {
 
 // TableName returns the explicit table name.
 func (NodeApproval) TableName() string { return "node_approvals" }
+
+// RunChecklistItem maps run_checklist_items (docs/database.md 2.13).
+type RunChecklistItem struct {
+	ID        int64     `gorm:"column:id;primaryKey;autoIncrement"`
+	RunID     int64     `gorm:"column:run_id;not null"`
+	TaskID    string    `gorm:"column:task_id;type:varchar(64);not null"`
+	CheckedAt time.Time `gorm:"column:checked_at;type:datetime(3);not null"`
+	CreatedAt time.Time `gorm:"column:created_at;type:datetime(3);not null"`
+	UpdatedAt time.Time `gorm:"column:updated_at;type:datetime(3);not null"`
+}
+
+// TableName returns the explicit table name.
+func (RunChecklistItem) TableName() string { return "run_checklist_items" }

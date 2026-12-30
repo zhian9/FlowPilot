@@ -43,6 +43,8 @@ func (h *Handler) RegisterRoutes(api *gin.RouterGroup, auth gin.HandlerFunc) {
 	runs.GET("/:id/logs", h.listLogs)
 	runs.GET("/:id/events", h.events)
 	runs.POST("/:id/cancel", h.cancel)
+	runs.GET("/:id/checklist", h.getChecklist)
+	runs.PUT("/:id/checklist/:taskId", h.toggleChecklistItem)
 
 	approvals := api.Group("/approvals", auth)
 	approvals.GET("", h.listApprovals)
@@ -167,6 +169,55 @@ func (h *Handler) cancel(c *gin.Context) {
 		return
 	}
 	result, err := h.svc.CancelRun(c.Request.Context(), userID, runID)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.OK(c, result)
+}
+
+func (h *Handler) getChecklist(c *gin.Context) {
+	userID, ok := currentUserID(c)
+	if !ok {
+		response.Fail(c, response.Unauthorized("未登录"))
+		return
+	}
+	runID, ok := parseRunID(c)
+	if !ok {
+		return
+	}
+	result, err := h.svc.GetChecklist(c.Request.Context(), userID, runID)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.OK(c, result)
+}
+
+func (h *Handler) toggleChecklistItem(c *gin.Context) {
+	userID, ok := currentUserID(c)
+	if !ok {
+		response.Fail(c, response.Unauthorized("未登录"))
+		return
+	}
+	runID, ok := parseRunID(c)
+	if !ok {
+		return
+	}
+	var req ChecklistToggleRequest
+	if !bindJSON(c, &req) {
+		return
+	}
+	if req.Checked == nil {
+		response.Fail(c, response.BadRequest("checked 必须为布尔值"))
+		return
+	}
+	taskID := c.Param("taskId")
+	if taskID == "" {
+		response.Fail(c, response.BadRequest("taskId 不能为空"))
+		return
+	}
+	result, err := h.svc.ToggleChecklistItem(c.Request.Context(), userID, runID, taskID, *req.Checked)
 	if err != nil {
 		response.Fail(c, err)
 		return

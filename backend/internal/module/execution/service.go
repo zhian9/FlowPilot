@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -34,6 +36,9 @@ type Repository interface {
 	FindApprovalByID(ctx context.Context, id int64) (*NodeApproval, error)
 	ListApprovals(ctx context.Context, f ApprovalListFilter) ([]NodeApproval, int64, error)
 	UpdateApprovalDecision(ctx context.Context, id int64, decision, comment string, now time.Time) (bool, error)
+	ListChecklistTaskIDs(ctx context.Context, runID int64) ([]string, error)
+	UpsertChecklistItem(ctx context.Context, item *RunChecklistItem) error
+	DeleteChecklistItem(ctx context.Context, runID int64, taskID string) error
 }
 
 // WorkflowProvider is the subset of module/workflow used by run creation and
@@ -597,4 +602,165 @@ func (s *Service) DecideApproval(ctx context.Context, userID, approvalID int64, 
 		return ApprovalDTO{}, err
 	}
 	return toApprovalDTO(reloaded, run.WorkflowID, names[run.WorkflowID]), nil
+}
+
+var checklistTaskIDPattern = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,64}$`)
+
+const (
+	maxChecklistTasks  = 200
+	maxChecklistTitle  = 200
+	maxChecklistDate   = 64
+	maxChecklistDetail = 1000
+)
+
+func isJSONNullBytes(raw []byte) bool {
+	return strings.TrimSpace(string(raw)) == "null"
+}
+
+// parseRunChecklistTasks validates run.output.tasks (workflow-engine.md 7.6)
+// and returns the set of valid task IDs.
+func parseRunChecklistTasks(output []byte) (map[string]struct{}, error) {
+	if strings.TrimSpace(string(output)) == "" {
+		return nil, errors.New("运行输出为空")
+	}
+	var root map[string]json.RawMessage
+	if err := json.Unmarshal(output, &root); err != nil || root == nil {
+		return nil, errors.New("运行输出不是合法 JSON 对象")
+	}
+	rawTasks, ok := root["tasks"]
+	if !ok {
+		return nil, errors.New("运行输出不包含 tasks")
+	}
+	var items []json.RawMessage
+	if err := json.Unmarshal(rawTasks, &items); err != nil || items == nil {
+		return nil, errors.New("tasks 必须是数组")
+	}
+	if len(items) > maxChecklistTasks {
+		return nil, fmt.Errorf("tasks 数量不能超过 %d", maxChecklistTasks)
+	}
+	ids := make(map[string]struct{}, len(items))
+	for i, item := range items {
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(item, &obj); err != nil || obj == nil {
+			return nil, fmt.Errorf("tasks[%d] 必须是对象", i)
+		}
+		id, err := decodeChecklistTaskString(obj, "id")
+		if err != nil {
+			return nil, fmt.Errorf("tasks[%d].id %w", i, err)
+		}
+		if !checklistTaskIDPattern.MatchString(id) {
+			return nil, fmt.Errorf("tasks[%d].id 不符合 ^[A-Za-z0-9_.:-]{1,64}$", i)
+		}
+		if _, dup := ids[id]; dup {
+			return nil, fmt.Errorf("tasks[%d].id 重复：%s", i, id)
+		}
+		title, err := decodeChecklistTaskString(obj, "title")
+		if err != nil {
+			return nil, fmt.Errorf("tasks[%d].title %w", i, err)
+		}
+		if n := utf8.RuneCountInString(title); n < 1 || n > maxChecklistTitle {
+			return nil, fmt.Errorf("tasks[%d].title 长度需为 1～%d 个字符", i, maxChecklistTitle)
+		}
+		if raw, ok := obj["date"]; ok {
+			date, err := decodeChecklistTaskRawString(raw, "date")
+			if err != nil {
+				return nil, fmt.Errorf("tasks[%d].date %w", i, err)
+			}
+			if utf8.RuneCountInString(date) > maxChecklistDate {
+				return nil, fmt.Errorf("tasks[%d].date 长度不能超过 %d 个字符", i, maxChecklistDate)
+			}
+		}
+		if raw, ok := obj["detail"]; ok {
+			detail, err := decodeChecklistTaskRawString(raw, "detail")
+			if err != nil {
+				return nil, fmt.Errorf("tasks[%d].detail %w", i, err)
+			}
+			if utf8.RuneCountInString(detail) > maxChecklistDetail {
+				return nil, fmt.Errorf("tasks[%d].detail 长度不能超过 %d 个字符", i, maxChecklistDetail)
+			}
+		}
+		ids[id] = struct{}{}
+	}
+	return ids, nil
+}
+
+func decodeChecklistTaskString(obj map[string]json.RawMessage, field string) (string, error) {
+	raw, ok := obj[field]
+	if !ok {
+		return "", fmt.Errorf("缺少必填字段 %s", field)
+	}
+	return decodeChecklistTaskRawString(raw, field)
+}
+
+func decodeChecklistTaskRawString(raw json.RawMessage, field string) (string, error) {
+	if isJSONNullBytes(raw) {
+		return "", fmt.Errorf("%s 必须是字符串", field)
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return "", fmt.Errorf("%s 必须是字符串", field)
+	}
+	return s, nil
+}
+
+// GetChecklist returns the checked task IDs of a run visible to userID.
+func (s *Service) GetChecklist(ctx context.Context, userID, runID int64) (RunChecklistDTO, error) {
+	if _, err := s.loadVisibleRun(ctx, userID, runID); err != nil {
+		return RunChecklistDTO{}, err
+	}
+	ids, err := s.repo.ListChecklistTaskIDs(ctx, runID)
+	if err != nil {
+		return RunChecklistDTO{}, err
+	}
+	if ids == nil {
+		ids = []string{}
+	}
+	return RunChecklistDTO{CheckedTaskIDs: ids}, nil
+}
+
+// ToggleChecklistItem checks or unchecks a task in a run's task list. Only the
+// user who triggered the run may modify its checklist.
+func (s *Service) ToggleChecklistItem(ctx context.Context, userID, runID int64, taskID string, checked bool) (ChecklistToggleResultDTO, error) {
+	run, err := s.repo.FindRun(ctx, runID)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return ChecklistToggleResultDTO{}, response.NotFound("运行不存在")
+		}
+		return ChecklistToggleResultDTO{}, err
+	}
+	if run.TriggeredBy != userID {
+		return ChecklistToggleResultDTO{}, response.NotFound("运行不存在")
+	}
+	if !checklistTaskIDPattern.MatchString(taskID) {
+		return ChecklistToggleResultDTO{}, response.BadRequest("taskId 格式不合法")
+	}
+	taskIDs, err := parseRunChecklistTasks(run.Output)
+	if err != nil {
+		return ChecklistToggleResultDTO{}, response.BadRequest("运行输出不包含合法的任务清单：" + err.Error())
+	}
+	if _, ok := taskIDs[taskID]; !ok {
+		return ChecklistToggleResultDTO{}, response.BadRequest("taskId 不存在于运行输出的任务清单中")
+	}
+	now := s.now().UTC()
+	if checked {
+		item := &RunChecklistItem{
+			RunID:     runID,
+			TaskID:    taskID,
+			CheckedAt: now,
+			CreatedAt: now,
+			UpdatedAt: now,
+		}
+		if err := s.repo.UpsertChecklistItem(ctx, item); err != nil {
+			return ChecklistToggleResultDTO{}, err
+		}
+	} else {
+		if err := s.repo.DeleteChecklistItem(ctx, runID, taskID); err != nil {
+			return ChecklistToggleResultDTO{}, err
+		}
+	}
+	return ChecklistToggleResultDTO{
+		TaskID:    taskID,
+		Checked:   checked,
+		UpdatedAt: response.FormatTime(now),
+	}, nil
 }

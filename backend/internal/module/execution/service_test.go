@@ -26,14 +26,16 @@ type fakeExecRepo struct {
 	nodeRuns       map[int64][]NodeRun
 	logs           map[int64][]RunLog
 	approvals      map[int64]*NodeApproval
+	checklists     map[int64]map[string]*RunChecklistItem
 }
 
 func newFakeExecRepo() *fakeExecRepo {
 	return &fakeExecRepo{
-		runs:      make(map[int64]*WorkflowRun),
-		nodeRuns:  make(map[int64][]NodeRun),
-		logs:      make(map[int64][]RunLog),
-		approvals: make(map[int64]*NodeApproval),
+		runs:       make(map[int64]*WorkflowRun),
+		nodeRuns:   make(map[int64][]NodeRun),
+		logs:       make(map[int64][]RunLog),
+		approvals:  make(map[int64]*NodeApproval),
+		checklists: make(map[int64]map[string]*RunChecklistItem),
 	}
 }
 
@@ -329,6 +331,54 @@ func (r *fakeExecRepo) CancelApproval(_ context.Context, id int64, now time.Time
 	row.DecidedAt = &t
 	row.UpdatedAt = now
 	return true, nil
+}
+
+func (r *fakeExecRepo) ListChecklistTaskIDs(_ context.Context, runID int64) ([]string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	items := r.checklists[runID]
+	ids := make([]string, 0, len(items))
+	for taskID := range items {
+		ids = append(ids, taskID)
+	}
+	sort.Strings(ids)
+	return ids, nil
+}
+
+func (r *fakeExecRepo) UpsertChecklistItem(_ context.Context, item *RunChecklistItem) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.checklists[item.RunID] == nil {
+		r.checklists[item.RunID] = make(map[string]*RunChecklistItem)
+	}
+	if existing, ok := r.checklists[item.RunID][item.TaskID]; ok {
+		existing.CheckedAt = item.CheckedAt
+		existing.UpdatedAt = item.UpdatedAt
+		return nil
+	}
+	cp := *item
+	r.checklists[item.RunID][item.TaskID] = &cp
+	return nil
+}
+
+func (r *fakeExecRepo) DeleteChecklistItem(_ context.Context, runID int64, taskID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if items := r.checklists[runID]; items != nil {
+		delete(items, taskID)
+	}
+	return nil
+}
+
+func (r *fakeExecRepo) checklistItem(runID int64, taskID string) *RunChecklistItem {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	item := r.checklists[runID][taskID]
+	if item == nil {
+		return nil
+	}
+	cp := *item
+	return &cp
 }
 
 func (r *fakeExecRepo) seedApproval(a *NodeApproval) {

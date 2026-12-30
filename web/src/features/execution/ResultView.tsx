@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
 import { JsonView } from './JsonView'
+import { TaskChecklist } from './TaskChecklist'
 import {
   buildJsonDownload,
   buildMarkdownDownload,
@@ -118,8 +119,12 @@ interface ResultViewProps {
   value: unknown
   /** 沿用既有 data-testid（run-output / live-run-output / debug-run-output）作为根节点 */
   testId?: string
-  /** 用于“复制结果链接”指向 /runs/{runId}；省略时复制当前页面 URL */
+  /** 用于“复制结果链接”指向 /runs/{runId} 以及任务清单；省略时复制当前页面 URL */
   runId?: number | null
+  /** 当前登录用户 ID（用于判断运行结果任务清单是否可勾选） */
+  currentUserId?: number | null
+  /** 运行触发者 ID（workflow_runs.triggered_by） */
+  triggeredBy?: number | null
   emptyText?: string
   className?: string
 }
@@ -136,6 +141,8 @@ export function ResultView({
   value,
   testId = 'result-view',
   runId = null,
+  currentUserId = null,
+  triggeredBy = null,
   emptyText = '暂无结果',
   className,
 }: ResultViewProps) {
@@ -320,6 +327,15 @@ export function ResultView({
             </div>
           ) : null}
 
+          {presentation.tasks !== null && presentation.tasks.length > 0 ? (
+            <TaskChecklist
+              tasks={presentation.tasks}
+              runId={runId}
+              currentUserId={currentUserId}
+              triggeredBy={triggeredBy}
+            />
+          ) : null}
+
           {presentation.meta.length > 0 ? (
             <dl
               className="flex flex-wrap gap-1.5 text-xs"
@@ -353,7 +369,10 @@ export function ResultView({
             </details>
           ) : null}
 
-          {!hasMarkdownCard && presentation.meta.length === 0 && Object.keys(presentation.complex).length === 0 ? (
+          {!hasMarkdownCard &&
+          presentation.meta.length === 0 &&
+          Object.keys(presentation.complex).length === 0 &&
+          !(presentation.tasks !== null && presentation.tasks.length > 0) ? (
             <p className="text-xs text-muted-foreground">该结果没有可渲染的文本字段，请查看原始 JSON。</p>
           ) : null}
         </div>

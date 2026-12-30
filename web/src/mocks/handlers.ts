@@ -24,6 +24,7 @@ import {
 
 import { readMockDb, writeMockDb, type MockDb, type MockModelConfigRecord, type MockUserRecord } from './db'
 import { approvalHandlers } from './approvalHandlers'
+import { checklistHandlers } from './checklistHandlers'
 import { knowledgeHandlers } from './knowledgeHandlers'
 import { runHandlers } from './runHandlers'
 import { workflowHandlers } from './workflowHandlers'
@@ -622,6 +623,9 @@ export const handlers = [
 
   // 人工审批
   ...approvalHandlers,
+
+  // 运行结果任务清单
+  ...checklistHandlers,
 
   // 知识库、文档、检索
   ...knowledgeHandlers,

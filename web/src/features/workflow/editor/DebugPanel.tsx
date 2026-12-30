@@ -24,6 +24,7 @@ import {
 import { useRunApprovals } from '@/features/execution/useRunApprovals'
 import { useRunInputForm } from '@/features/execution/useRunInputForm'
 import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth'
 
 import {
   NODE_TYPE_META,
@@ -76,6 +77,7 @@ export function DebugPanel({
   const focusNode = useEditorStore((state) => state.focusNode)
   const startDebugRun = useEditorStore((state) => state.startDebugRun)
   const clearDebugRun = useEditorStore((state) => state.clearDebugRun)
+  const currentUserId = useAuthStore((state) => state.user?.id ?? null)
 
   const [submitting, setSubmitting] = useState(false)
   const [cancelling, setCancelling] = useState(false)
@@ -337,7 +339,13 @@ export function DebugPanel({
           {run && terminal && run.output !== undefined && run.output !== null ? (
             <div className="space-y-1">
               <p className="text-xs font-medium text-muted-foreground">运行结果</p>
-              <ResultView value={run.output} testId="debug-run-output" runId={debugRunId} />
+              <ResultView
+                value={run.output}
+                testId="debug-run-output"
+                runId={debugRunId}
+                currentUserId={currentUserId}
+                triggeredBy={run.triggeredBy}
+              />
             </div>
           ) : null}
         </div>

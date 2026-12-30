@@ -76,6 +76,7 @@ function makeDb(run: MockRunRecord): MockDb {
     knowledgeBases: [],
     documents: [],
     approvals: [],
+    runChecklistItems: [],
   }
 }
 

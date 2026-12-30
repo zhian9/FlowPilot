@@ -7,6 +7,7 @@ import { getErrorMessage, runsApi } from '@/api'
 import { ApprovalCard } from '@/features/approvals/ApprovalCard'
 import { Button } from '@/components/ui/button'
 import { formatDateTime, formatDuration } from '@/lib/format'
+import { useAuthStore } from '@/stores/auth'
 import { cn } from '@/lib/utils'
 
 import { ResultView } from './ResultView'
@@ -34,6 +35,7 @@ export function RunLivePanel({ runId, className }: RunLivePanelProps) {
   const [reloadToken, setReloadToken] = useState(0)
   const { run, logs, connection, error } = useRunStream(runId, reloadToken)
   const runApprovals = useRunApprovals(run, runId)
+  const currentUserId = useAuthStore((state) => state.user?.id ?? null)
   const [cancelling, setCancelling] = useState(false)
 
   const terminal = run ? isTerminalRunStatus(run.status) : false
@@ -183,7 +185,13 @@ export function RunLivePanel({ runId, className }: RunLivePanelProps) {
               <div>
                 <p className="mb-1.5 text-xs font-medium text-muted-foreground">运行结果</p>
                 {run.output !== undefined && run.output !== null ? (
-                  <ResultView value={run.output} testId="live-run-output" runId={runId} />
+                  <ResultView
+                    value={run.output}
+                    testId="live-run-output"
+                    runId={runId}
+                    currentUserId={currentUserId}
+                    triggeredBy={run.triggeredBy}
+                  />
                 ) : (
                   <p className="text-xs text-muted-foreground">该运行没有输出</p>
                 )}

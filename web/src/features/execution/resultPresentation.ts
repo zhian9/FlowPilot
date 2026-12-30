@@ -5,6 +5,7 @@
  * 约定（见 docs/api/README.md 运行输出）：run.output 为第一个成功 end 节点的输出对象，
  * 通常是 `{ answer: "..." }`、`{ markdown: "..." }` 或若干简单字段的对象。
  */
+import { parseRunTasks, type ChecklistTask } from './checklistTasks'
 
 /** 优先作为 Markdown 主结果展示的字符串字段（按优先级）。 */
 export const MARKDOWN_FIELD_CANDIDATES = [
@@ -33,6 +34,8 @@ export interface ResultPresentation {
   meta: ResultMetaEntry[]
   /** 其余复杂字段（object / array） */
   complex: Record<string, unknown>
+  /** 合法的 run.output.tasks 任务清单（缺失或非法为 null） */
+  tasks: ChecklistTask[] | null
   /** 原始 JSON 文本（格式化） */
   rawJson: string
   /** “复制结果”内容：有 Markdown 时复制 Markdown，否则复制原始 JSON */
@@ -79,6 +82,7 @@ export function presentResult(value: unknown): ResultPresentation {
     markdown: null,
     meta: [] as ResultMetaEntry[],
     complex: {} as Record<string, unknown>,
+    tasks: null as ChecklistTask[] | null,
     rawJson,
     copyText: rawJson,
   }
@@ -136,6 +140,11 @@ export function presentResult(value: unknown): ResultPresentation {
 
   let markdown: string | null = null
   const consumedKeys = new Set<string>()
+  const tasks = parseRunTasks(value)
+  if (tasks !== null) {
+    // 合法 tasks 由清单组件消费，不放入原始数据折叠区（rawJson 仍保留完整输出）
+    consumedKeys.add('tasks')
+  }
   for (const candidate of MARKDOWN_FIELD_CANDIDATES) {
     if (Object.prototype.hasOwnProperty.call(value, candidate)) {
       const fieldValue = value[candidate]
@@ -164,7 +173,8 @@ export function presentResult(value: unknown): ResultPresentation {
     }
   }
 
-  const isEmpty = markdown === null && meta.length === 0 && Object.keys(complex).length === 0
+  const hasTasks = tasks !== null && tasks.length > 0
+  const isEmpty = markdown === null && meta.length === 0 && Object.keys(complex).length === 0 && !hasTasks
   if (isEmpty) {
     return { ...base, isEmpty: true }
   }
@@ -175,6 +185,7 @@ export function presentResult(value: unknown): ResultPresentation {
     markdown,
     meta,
     complex,
+    tasks,
     copyText: markdown !== null && markdown.trim() !== '' ? markdown : rawJson,
   }
 }

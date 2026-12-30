@@ -78,6 +78,33 @@ describe('presentResult', () => {
     expect(presentResult({}).isEmpty).toBe(true)
     expect(presentResult([]).isEmpty).toBe(true)
   })
+
+  it('合法 tasks 被解析并从复杂字段消费，原始 JSON 仍保留完整输出', () => {
+    const output = {
+      answer: '# 学习计划',
+      tasks: [
+        { id: 'day1-t1', title: '阅读第一章', date: 'Day 1', detail: '完成笔记' },
+        { id: 'day2-t1', title: '复习总结', date: 'Day 2' },
+      ],
+    }
+    const result = presentResult(output)
+    expect(result.tasks).toEqual(output.tasks)
+    expect(result.complex).toEqual({})
+    expect(result.markdown).toBe('# 学习计划')
+    expect(result.rawJson).toContain('"tasks"')
+    expect(result.rawJson).toContain('day1-t1')
+  })
+
+  it('仅 tasks 的输出非空；非法 tasks 不展示清单且按普通字段处理', () => {
+    const tasksOnly = presentResult({ tasks: [{ id: 't1', title: '任务' }] })
+    expect(tasksOnly.isEmpty).toBe(false)
+    expect(tasksOnly.tasks).toEqual([{ id: 't1', title: '任务' }])
+    expect(tasksOnly.markdown).toBeNull()
+
+    const invalid = presentResult({ answer: 'ok', tasks: [{ id: 'bad id', title: '任务' }] })
+    expect(invalid.tasks).toBeNull()
+    expect(invalid.complex).toEqual({ tasks: [{ id: 'bad id', title: '任务' }] })
+  })
 })
 
 describe('结果下载内容', () => {

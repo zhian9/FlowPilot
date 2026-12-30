@@ -72,17 +72,18 @@ web/
 │   │   ├── tokens.ts             # Token 存储（localStorage + 跨标签页同步）
 │   │   ├── types.ts              # openapi.yaml 对应的全部请求/响应类型与枚举
 │   │   ├── sse.ts                # fetch 事件流（带 Authorization、40102 刷新重连）+ parseSseStream 解析器
-│   │   ├── auth.ts / users.ts / modelConfigs.ts / workflows.ts / runs.ts / approvals.ts
+│   │   ├── auth.ts / users.ts / modelConfigs.ts / workflows.ts / runs.ts / approvals.ts / checklist.ts
 │   │   ├── publishedWorkflows.ts / knowledgeBases.ts / documents.ts
 │   │   └── index.ts
 │   ├── mocks/                    # MSW Mock（仅开发/演示）
-│   │   ├── db.ts                 # localStorage 持久化的最小 Mock 数据（用户、模型配置、工作流、版本、运行、日志、审批）
+│   │   ├── db.ts                 # localStorage 持久化的最小 Mock 数据（用户、模型配置、工作流、版本、运行、日志、审批、任务勾选）
 │   │   ├── handlers.ts           # 健康检查、认证、用户、模型配置处理器（汇总各模块）
 │   │   ├── workflowHandlers.ts   # 工作流、草稿、校验、发布、下线、版本、复制
 │   │   ├── workflow-validator.ts # Mock 专用轻量校验器（结构/图/模板引用/支配关系/模型与知识库引用，含 V2 节点）
 │   │   ├── runHandlers.ts        # 运行创建/列表/详情/日志/取消、SSE 事件流、已发布工作流、知识库列表
 │   │   ├── run-simulator.ts      # Mock 运行模拟器（执行计划、按时间推进、模板/条件求值、V2 节点与审批等待、事件生成）
 │   │   ├── approvalHandlers.ts   # Mock 人工审批列表与决定接口（GET /approvals、POST /approvals/{id}/decision）
+│   │   ├── checklistHandlers.ts  # Mock 运行结果任务清单接口（GET /runs/{id}/checklist、PUT /runs/{id}/checklist/{taskId}）
 │   │   ├── runEvents.ts          # Mock 运行事件总线（SSE 订阅/广播）
 │   │   ├── knowledgeHandlers.ts  # 知识库 CRUD、文档上传/文本/详情/删除/重新处理、检索测试（含处理流水线模拟）
 │   │   └── utils.ts              # 信封、Mock Token、鉴权、序列化
@@ -94,7 +95,7 @@ web/
 │   ├── features/
 │   │   ├── auth/                 # 登录、注册页
 │   │   ├── workflows/            # 工作流列表页（搜索/筛选/分页/创建/复制/删除）
-│   │   ├── execution/            # 执行相关：状态徽标、JsonView、ResultView/resultPresentation（Markdown 结果展示与导出）、RunLogList、RunInputForm、useRunStream、useRunApprovals、AgentOutputSummary、RunLivePanel、RunsPage、RunDetailPage
+│   │   ├── execution/            # 执行相关：状态徽标、JsonView、ResultView/resultPresentation（Markdown 结果展示与导出）、TaskChecklist/checklistTasks（每日任务清单解析与勾选）、RunLogList、RunInputForm、useRunStream、useRunApprovals、AgentOutputSummary、RunLivePanel、RunsPage、RunDetailPage
 │   │   ├── approvals/            # 审批页 ApprovalsPage（/approvals）、ApprovalCard、ApprovalDecisionForm、状态徽标
 │   │   ├── published/            # 已发布工作流列表（/published）与详情/运行页（/published/:id）
 │   │   ├── knowledge/            # 知识库列表/详情、创建/编辑对话框、上传/粘贴文本对话框、文档轮询 Hook、上传与轮询纯函数
@@ -142,6 +143,7 @@ web/
 - 网络不可达等客户端错误使用负值内部错误码（见 `api/errors.ts`），不属于后端业务错误码。
 - `POST /auth/register` 只返回 `User`：前端注册成功后自动调用 `POST /auth/login` 完成登录。
 - 人工审批接口封装在 `src/api/approvals.ts`：`approvalsApi.list(query, signal)` / `approvalsApi.decide(id, body)`；运行内待审批轮询由 `features/execution/useRunApprovals.ts` 管理。
+- 运行结果任务清单接口封装在 `src/api/checklist.ts`：`getRunChecklist(runId, signal?)` / `setRunChecklistItem(runId, taskId, checked)`（taskId 经 `encodeURIComponent` 编码）。
 
 ## MSW Mock 说明
 
@@ -152,7 +154,7 @@ web/
   - 认证与用户：`POST /auth/register`、`POST /auth/login`、`POST /auth/refresh`、`POST /auth/logout`、`POST /auth/wechat/login`（固定 50301）、`GET/PATCH /users/me`；
   - 模型配置：`GET/POST /model-configs`、`GET/PATCH/DELETE /model-configs/{id}`、`POST /model-configs/{id}/test`；
   - 工作流：`GET/POST /workflows`、`GET/PATCH/DELETE /workflows/{id}`、`GET/PUT /workflows/{id}/draft`、`POST /workflows/{id}/validate`、`POST /workflows/{id}/publish`、`POST /workflows/{id}/offline`、`GET /workflows/{id}/versions`、`GET /workflows/{id}/versions/{version}`、`POST /workflows/{id}/duplicate`；
-  - 运行：`POST /workflows/{id}/runs`、`GET /runs`、`GET /runs/{id}`、`GET /runs/{id}/logs`、`GET /runs/{id}/events`（SSE 流式响应）、`POST /runs/{id}/cancel`；
+  - 运行：`POST /workflows/{id}/runs`、`GET /runs`、`GET /runs/{id}`、`GET /runs/{id}/logs`、`GET /runs/{id}/events`（SSE 流式响应）、`POST /runs/{id}/cancel`、`GET /runs/{id}/checklist`、`PUT /runs/{id}/checklist/{taskId}`；
   - 人工审批：`GET /approvals`（当前用户审批列表，`status=pending|all`、`runId`、分页、createdAt 倒序）、`POST /approvals/{id}/decision`（通过/拒绝 + 意见 ≤500，仅审批人，40401/40901 语义）；
   - 已发布：`GET /published-workflows`、`GET /published-workflows/{id}`；
   - 知识库：`GET/POST /knowledge-bases`、`GET/PATCH/DELETE /knowledge-bases/{id}`、`POST /knowledge-bases/{id}/search`、`GET/POST /knowledge-bases/{id}/documents`（multipart 上传）、`POST /knowledge-bases/{id}/documents/text`、`GET/DELETE /documents/{id}`、`POST /documents/{id}/reprocess`。
@@ -238,7 +240,7 @@ web/
 
 ### 单元测试（Vitest）
 
-- `pnpm test`（`vitest run`）当前共 **19 个测试文件 152 个用例**，覆盖：definition（`convert` / `defaults` / `validation` / `connection` / `condition` / `dominance` / `variables` / `template` / `runInput`）、`api/sse` 与 `api/approvals`、`features/knowledge/utils`、`features/execution/useRunApprovals`（审批轮询条件与节点匹配）、`features/execution/resultPresentation`（结果字段识别 / 截断 / 下载内容）、`features/execution/ResultView`（Markdown 渲染与 HTML 安全）、`mocks/workflow-validator`（含 V2 节点校验）、`mocks/run-simulator`（含 agent/json_parse）、`mocks/approval-simulator`（审批等待/通过/拒绝/超时/标题为空）、`mocks/code-simulator`（受限 JS 执行与错误码）。
+- `pnpm test`（`vitest run`）当前共 **23 个测试文件 189 个用例**，覆盖：definition（`convert` / `defaults` / `validation` / `connection` / `condition` / `dominance` / `variables` / `template` / `runInput`）、`api/sse` / `api/approvals` / `api/checklist`、`features/knowledge/utils`、`features/execution/useRunApprovals`（审批轮询条件与节点匹配）、`features/execution/resultPresentation`（结果字段识别 / 截断 / 下载内容 / tasks 消费）、`features/execution/ResultView`（Markdown 渲染与 HTML 安全）、`features/execution/checklistTasks`（tasks 解析/非法忽略/分组顺序/进度）、`features/execution/TaskChecklist`（分组渲染/只读/与 ResultView 集成）、`mocks/checklistHandlers`（GET/PUT 权限、幂等、校验）、`mocks/workflow-validator`（含 V2 节点校验）、`mocks/run-simulator`（含 agent/json_parse）、`mocks/approval-simulator`（审批等待/通过/拒绝/超时/标题为空）、`mocks/code-simulator`（受限 JS 执行与错误码）。
 
 ## 知识库（P4）
 
@@ -289,7 +291,7 @@ pnpm test:e2e                           # 自动启动 Vite（127.0.0.1:5173，V
 
 - 也可使用本机已安装的 Chrome：`PLAYWRIGHT_CHANNEL=chrome pnpm test:e2e`（无需下载 Chromium）。
 - 配置见 `playwright.config.ts`：`webServer` 自动启动 `pnpm dev --host 127.0.0.1 --port 5173 --strictPort` 并注入 `VITE_USE_MOCK=true`；单 worker 顺序执行；每个用例使用独立浏览器上下文（localStorage 隔离 → Mock 数据按用例隔离）；失败时保留 trace / 截图（`test-results/` 已忽略）。
-- 当前 Mock 模式共 21 个用例，结果 **12 passed / 9 skipped**（`real-backend.spec.ts` 5 个与 `real-backend-v2.spec.ts` 4 个因未设置 `E2E_REAL=1` 自动 skip）。
+- 当前 Mock 模式共 22 个用例，结果 **13 passed / 9 skipped**（`real-backend.spec.ts` 5 个与 `real-backend-v2.spec.ts` 4 个因未设置 `E2E_REAL=1` 自动 skip）。
 - Mock 用例（`e2e/`）：
   - `auth.spec.ts`：注册 → 自动登录 → 退出 → 错误密码提示 → 新账号登录 → 重复用户名提示；
   - `models.spec.ts`：创建 chat + embedding 模型配置、掩码展示与明文不出现在页面、连通性测试、类型筛选；`opencode_go` 默认 Base URL 与提示文案；
@@ -300,6 +302,7 @@ pnpm test:e2e                           # 自动启动 Vite（127.0.0.1:5173，V
   - `approvals.spec.ts`：human_approval 调试进入待审批（审批卡片）→ 审批页通过并填写意见 → 运行成功输出 `approved/comment`；运行详情拒绝 → `APPROVAL_REJECTED` 且审批记录 `rejected`；
   - `code-node.spec.ts`：创建 code 节点、input 变量选择器、空白代码校验定位、ES5.1 转换调试运行输出 `{value}`、语法错误失败 `CODE_EXECUTION_FAILED`；
   - `result-view.spec.ts`：code 节点返回含标题/列表/粗体/行内代码/代码块/引用/表格/链接/分隔线的 Markdown answer → 调试面板、已发布实时面板与运行详情均默认渲染 Markdown（非 JSON 文本框），支持切换原始 JSON 与复制/下载按钮；
+  - `task-checklist.spec.ts`：code 节点返回 `{markdown, tasks}`（跨 Day 1 / Day 2 / 未分组）→ 调试、实时面板、运行详情渲染任务清单与进度；勾选/取消勾选与刷新持久化；跨用户已发布运行由查看者勾选，工作流所有者查看该运行时清单只读且显示已有勾选；
   - `guards.spec.ts`：未登录访问 `/workflows` 重定向到 `/login`；新用户访问他人运行详情/编辑器返回 40401 错误页、运行记录为空。
 - 辅助方法在 `e2e/helpers.ts`（登录/注册/退出、Mock API 调用、节点 ID 枚举、拖拽连线等）；连线拖拽会先朝目标方向移动再落点，避免触发 React Flow 的 `autoPanOnConnect` 导致坐标偏移。
 

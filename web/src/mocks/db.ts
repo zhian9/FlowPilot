@@ -190,6 +190,13 @@ export interface MockApprovalRecord {
   createdAt: string
 }
 
+export interface MockRunChecklistItemRecord {
+  runId: number
+  taskId: string
+  /** UTC ISO 8601 毫秒 */
+  checkedAt: string
+}
+
 export interface MockKnowledgeBaseRecord {
   id: number
   userId: number
@@ -245,6 +252,7 @@ export interface MockDb {
   knowledgeBases: MockKnowledgeBaseRecord[]
   documents: MockDocumentRecord[]
   approvals: MockApprovalRecord[]
+  runChecklistItems: MockRunChecklistItemRecord[]
 }
 
 const STORAGE_KEY = 'flowpilot.mock.db.v1'
@@ -276,6 +284,7 @@ function createSeedDb(): MockDb {
     knowledgeBases: [],
     documents: [],
     approvals: [],
+    runChecklistItems: [],
   }
 }
 
@@ -300,6 +309,7 @@ function hydrateDb(db: MockDb): MockDb {
   db.knowledgeBases = Array.isArray(db.knowledgeBases) ? db.knowledgeBases : []
   db.documents = Array.isArray(db.documents) ? db.documents : []
   db.approvals = Array.isArray(db.approvals) ? db.approvals : []
+  db.runChecklistItems = Array.isArray(db.runChecklistItems) ? db.runChecklistItems : []
   db.nextId.approval = typeof db.nextId.approval === 'number' ? db.nextId.approval : 1
   db.nextId.workflow = typeof db.nextId.workflow === 'number' ? db.nextId.workflow : 1
   db.nextId.workflowVersion =

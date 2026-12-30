@@ -8,6 +8,7 @@ import { ApprovalCard } from '@/features/approvals/ApprovalCard'
 import { PageHeader } from '@/components/common/PageHeader'
 import { Button } from '@/components/ui/button'
 import { formatDateTime, formatDuration } from '@/lib/format'
+import { useAuthStore } from '@/stores/auth'
 import { cn } from '@/lib/utils'
 
 import { AgentOutputSummary } from './AgentOutputSummary'
@@ -48,6 +49,7 @@ export function RunDetailPage() {
   const [reloadToken, setReloadToken] = useState(0)
   const { run, logs, connection, error } = useRunStream(validId ? runId : null, reloadToken)
   const runApprovals = useRunApprovals(run, validId ? runId : null)
+  const currentUserId = useAuthStore((state) => state.user?.id ?? null)
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   const [cancelling, setCancelling] = useState(false)
 
@@ -225,7 +227,13 @@ export function RunDetailPage() {
       >
         <h2 className="mb-2 text-sm font-medium">运行结果</h2>
         {run.output !== undefined && run.output !== null ? (
-          <ResultView value={run.output} testId="run-output" runId={run.id} />
+          <ResultView
+            value={run.output}
+            testId="run-output"
+            runId={run.id}
+            currentUserId={currentUserId}
+            triggeredBy={run.triggeredBy}
+          />
         ) : (
           <p className="text-xs text-muted-foreground">
             {terminal ? '该运行没有输出' : '运行结束后展示最终输出'}

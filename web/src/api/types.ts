@@ -432,6 +432,21 @@ export interface CancelResult {
   cancelRequested: boolean
 }
 
+/** 运行结果任务清单勾选状态（docs/api/README.md 4.10）。 */
+export interface RunChecklist {
+  checkedTaskIds: string[]
+}
+
+export interface ChecklistToggleRequest {
+  checked: boolean
+}
+
+export interface ChecklistToggleResult {
+  taskId: string
+  checked: boolean
+  updatedAt: string
+}
+
 export interface RunListQuery extends PageQuery {
   workflowId?: number
   status?: RunStatus

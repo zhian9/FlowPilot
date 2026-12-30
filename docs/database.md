@@ -23,6 +23,7 @@ users 1─N workflows 1─N workflow_versions
 users 1─N knowledge_bases 1─N kb_documents 1─N kb_chunks
 knowledge_bases N─1 model_configs (embedding 类型)
 workflow_runs N─1 workflow_versions (可空，debug 运行无版本)
+workflow_runs 1─N run_checklist_items（唯一 (run_id, task_id)）
 ```
 
 ## 2. 表设计
@@ -279,6 +280,21 @@ pending → canceled（尚未被 Worker 领取时取消）
 
 说明：迁移文件 `backend/migrations/0006_node_approvals.{up,down}.sql`。状态更新使用条件更新 `WHERE id=? AND status='pending'` 并检查 `RowsAffected`；节点等待因超时/取消结束时把仍为 `pending` 的记录更新为 `canceled`。运行删除/用户删除级联清理。
 
+### 2.13 run_checklist_items — 运行结果任务清单勾选状态（第二版 V2-R8）
+
+| 字段 | 类型 | 可空 | 默认 | 说明 |
+| --- | --- | --- | --- | --- |
+| id | BIGINT UNSIGNED | N | AI | 主键 |
+| run_id | BIGINT UNSIGNED | N | — | FK → workflow_runs.id |
+| task_id | VARCHAR(64) | N | — | 运行输出 `tasks[].id`（`workflow-engine.md` 7.6） |
+| checked_at | DATETIME(3) | N | — | 勾选时间（取消勾选时删除该行） |
+| created_at | DATETIME(3) | N | — | |
+| updated_at | DATETIME(3) | N | — | |
+
+索引：`UNIQUE uk_run_task(run_id, task_id)`，`INDEX idx_run_id(run_id)`。FK `run_id` → `workflow_runs(id)` ON DELETE CASCADE。
+
+说明：迁移文件 `backend/migrations/0007_run_checklist_items.{up,down}.sql`。只存储已勾选项；勾选使用幂等 upsert/条件写入，取消勾选幂等删除；`GET /runs/{id}/checklist` 只返回存在行（checkedTaskIds）。
+
 ## 3. Qdrant 数据设计
 
 - 集合：每个知识库一个，名称 `kb_{kbId}`（与 `knowledge_bases.collection_name` 一致）。
@@ -319,6 +335,7 @@ pending → canceled（尚未被 Worker 领取时取消）
 | 创建运行 | 插入 workflow_runs(pending) | `XADD` 失败：运行保持 pending，由"孤儿扫描"（每 30s 扫描 pending 超过 60s 的记录重新 XADD）补偿 |
 | 节点状态更新 | 单行更新 node_runs + 事件发布 | 事件发布失败只影响实时性，轮询/SSE 重连可补齐 |
 | 人工审批 | 插入/复用 node_approvals(pending)；决定时条件更新 `WHERE id=? AND status='pending'`，影响行 0 → 40901 | 节点超时/取消时条件更新 pending → canceled；决定与节点等待通过 DB 轮询协作 |
+| 任务清单勾选 | 单行幂等 upsert（勾选）或删除（取消勾选），不修改 run.output | 重叠请求按最终一次写入/删除为准（幂等） |
 | 创建知识库 | 插入 knowledge_bases → 更新 collection_name → 提交后创建 Qdrant 集合 | Qdrant 集合创建失败：删除刚插入的行并返回错误（先建集合再提交也可，二选一，实现阶段定为"提交后建集合，失败补偿删除"） |
 | 文档处理完成 | `INSERT kb_chunks` + `UPDATE kb_documents(status=ready, chunk_count)` | Qdrant upsert 分两阶段：先写 Qdrant 再提交 DB（Qdrant 成功而 DB 失败时重新处理会通过 `document_id` 过滤先删后插，幂等） |
 | 删除文档 | 删除 kb_documents（级联 kb_chunks） | 先删 Qdrant 点、再删 MinIO 对象、再删 DB；Qdrant/MinIO 删除失败只记日志（残留向量通过 kb_id/document_id 过滤，不会被其他库检索影响，重新建文档 ID 不同不会误命中） |
@@ -343,6 +360,7 @@ pending → canceled（尚未被 Worker 领取时取消）
 | node_runs | 10⁵ | 每次运行 3～10 节点 |
 | run_logs | 10⁶ 以内 | 单运行上限 2000 条 |
 | node_approvals | 10³～10⁴ | 仅 human_approval 节点 |
+| run_checklist_items | 10⁴～10⁵ | 仅含已勾选任务项 |
 | kb_chunks | 10⁵ | 每文档数百片 |
 
 不需要分库分表与冷数据归档；若 `run_logs` 增长过快，可在配置中加保留天数清理任务（非第一版必须）。

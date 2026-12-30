@@ -306,3 +306,15 @@ FlowPilot 是一个基于大语言模型的智能 Agent 工作流平台。用户
 | FR-CODE-03 | M | 语法错误/运行异常/返回值非法 → `CODE_EXECUTION_FAILED`（不可重试）；超时 → `NODE_TIMEOUT`；校验器支持 config 字段/范围、input 模板祖先引用、retry 拒绝；未定义节点类型仍 `UNKNOWN_NODE_TYPE` |
 | FR-CODE-04 | M | Web 编辑器新增 `code` 节点面板与配置表单（input 模板/变量选择器 + code 子编辑器样式/提示），调试/运行详情展示 `{value}` 输出；Mock 校验与模拟器保持一致 |
 | FR-CODE-05 | S | 补充后端单测（校验、沙箱通过/异常/语法/非 JSON 返回/超时取消/input 类型）与前端 vitest/Mock E2E |
+
+### 9.5 V2-R8：运行结果任务清单（每日任务可勾选持久化）
+
+契约见 `workflow-engine.md` 7.6、`api/openapi.yaml` `/runs/{id}/checklist*`、`api/README.md` 4.10、`database.md` 2.13 与 ADR-0010。
+
+| 编号 | 优先级 | 需求 |
+| --- | --- | --- |
+| FR-CHECKLIST-01 | M | 约定 `run.output.tasks[]`：`id`（唯一 1～64）、`title`（1～200）、`date`（可选分组标签）、`detail`（可选）；前端检测到合法 tasks 时在主结果下方渲染任务清单，按 date 首次出现顺序分组并显示「已完成 X / Y」进度 |
+| FR-CHECKLIST-02 | M | 每个任务项渲染 checkbox；仅运行触发者可勾选/取消勾选（乐观更新、失败回滚提示），其他可见者只读；刷新/重新打开页面后勾选状态保持 |
+| FR-CHECKLIST-03 | M | 新增 `run_checklist_items` 表（迁移 0007）与 `GET /runs/{id}/checklist`、`PUT /runs/{id}/checklist/{taskId}`：校验 taskId 属于运行输出合法 tasks（否则 40001）、仅触发者可改（否则 40401）、勾选/取消幂等；不修改 run.output |
+| FR-CHECKLIST-04 | M | Web 在 ResultView（运行详情、已发布实时面板、调试面板）集成清单，接入 `web/src/api` 与 Mock handlers；Mock 模式保持相同接口语义 |
+| FR-CHECKLIST-05 | S | 后端单测/处理器测试与迁移测试，前端 vitest 与 Mock/真实后端 E2E（生成含 tasks 的运行 → 勾选 → 刷新保持 → 取消勾选 → 越权只读/404） |

@@ -795,6 +795,59 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
 
+  /api/v1/runs/{id}/checklist:
+    get:
+      tags: [Runs]
+      summary: 获取运行任务清单勾选状态（已勾选的 taskId 集合）
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: 已勾选任务 ID 列表
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/RunChecklist' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/v1/runs/{id}/checklist/{taskId}:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+      - name: taskId
+        in: path
+        required: true
+        description: 运行输出 tasks[].id
+        schema: { type: string, minLength: 1, maxLength: 64 }
+    put:
+      tags: [Runs]
+      summary: 勾选或取消勾选运行结果任务（仅运行触发者）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChecklistToggleRequest' }
+      responses:
+        '200':
+          description: 更新后的勾选状态
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data: { $ref: '#/components/schemas/ChecklistToggleResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /api/v1/approvals:
     get:
       tags: [Approvals]
@@ -1759,6 +1812,28 @@ components:
         id: { type: integer, format: int64, example: 1024 }
         status: { $ref: '#/components/schemas/RunStatus' }
         cancelRequested: { type: boolean, example: true }
+
+    # ---------- 运行结果任务清单（V2-R8） ----------
+    RunChecklist:
+      type: object
+      required: [checkedTaskIds]
+      properties:
+        checkedTaskIds:
+          type: array
+          items: { type: string }
+          example: [day1-t1, day1-t2]
+    ChecklistToggleRequest:
+      type: object
+      required: [checked]
+      properties:
+        checked: { type: boolean, example: true }
+    ChecklistToggleResult:
+      type: object
+      required: [taskId, checked, updatedAt]
+      properties:
+        taskId: { type: string, example: day1-t1 }
+        checked: { type: boolean, example: true }
+        updatedAt: { type: string, format: date-time, example: "2026-12-30T08:00:00.000Z" }
 
     # ---------- 人工审批（human_approval 节点） ----------
     ApprovalStatus:

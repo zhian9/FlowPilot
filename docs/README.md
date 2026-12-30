@@ -32,6 +32,7 @@
 | [0007](./adr/0007-agent-node-tool-calling.md) | 第二版新增受限 Tool Calling 的 Agent 节点 |
 | [0008](./adr/0008-human-approval-node.md) | 第二版 Human Approval 节点：worker 内受控等待 + 独立审批表 |
 | [0009](./adr/0009-code-node-restricted-js.md) | 第二版 Code 节点：受限 JavaScript 沙箱（goja） |
+| [0010](./adr/0010-run-result-checklist.md) | 第二版运行结果任务清单：`output.tasks` 约定 + 独立勾选状态表 |
 
 ## 阅读顺序建议
 

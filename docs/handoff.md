@@ -23,9 +23,9 @@
 | V2-R5：质量收尾（迁移 CLI 安全化 + V2 真实后端 E2E 扩展） | ✅ 完成：后端 `c5fdee1`（`migrate down` 默认 1 步、支持 `down N`，隔离库实测 down/1/N/基线/恢复与非法参数）、前端 `bf37a57`（新增 `real-backend-v2.spec.ts`，真实后端 E2E 9/9、Mock E2E 11 passed/9 skipped） |
 | V2-R6：集成测试真实环境验证 + Web README 同步 | ✅ 完成：后端 `f7ae0ba`（隔离库+Docker 中间件 `-tags=integration -count=1 ./...` 全量通过两次，修复 RunLifecycle 测试残留 pending 运行清理）、前端 `2a9512b`（同步 `web/README.md`，typecheck/test 135/build 通过） |
 | V2-R7：运行结果 Markdown 渲染与结果展示体验修复 | ✅ 完成：前端 `6ffa9f7`（ResultView + react-markdown/remark-gfm，RunDetail/RunLivePanel/DebugPanel 渲染结果、切换原始 JSON、复制/下载 .md/.json/复制链接）；Vitest 152/152、Mock E2E 12 passed/9 skipped、真实后端 E2E 9/9，真实 UI 验证 Eino 计划 h1/列表/meta/按钮全部正常 |
-| V2-R8：运行结果任务清单（每日任务可勾选持久化） | 🚧 契约已定义（`workflow-engine.md` 7.6、`api/README.md` 4.10、`database.md` 2.13 迁移 0007、`requirements.md` 9.5、ADR-0010），已派发后端/前端 Agent |
+| V2-R8：运行结果任务清单（每日任务可勾选持久化） | ✅ 完成并真实验收：后端 `1ab68ee`（迁移 0007 + checklist API/权限/任务校验）、前端 `ec2b71e`（TaskChecklist/ResultView/Mock/E2E）；真实栈验证 56 项每日任务、勾选/刷新保持/取消勾选、非触发者只读、越权 40401、非法 taskId/请求 40001；Eino 学习计划工作流已升级发布 v3 并输出 `tasks` 清单 |
 
-最近提交：`6ffa9f7 web: 新增运行结果 Markdown 渲染与结果展示体验修复`、`f7ae0ba backend: 修复执行集成测试 RunLifecycle 残留 pending 运行清理`、`2a9512b web: 同步更新 README`、`09fc95e docs: 完成 V2-R5 质量收尾验收`、`c5fdee1 backend: 迁移 CLI down 安全化`、`bf37a57 web: 新增 V2 节点真实后端 E2E`。
+最近提交：`ec2b71e web: 新增 V2-R8 运行结果任务清单与勾选持久化`、`1ab68ee backend: 新增运行结果任务清单勾选状态持久化`、`9c05c03 docs: 定义 V2-R8 任务清单契约`、`6ffa9f7 web: 运行结果 Markdown 渲染与展示体验修复`、`f7ae0ba backend: 修复执行集成测试清理`、`2a9512b web: 同步更新 README`。
 
 ## 2. 待办清单（按优先级）
 
